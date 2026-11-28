@@ -1,8 +1,8 @@
 # Event Registration + QR Ticketing
 
-A small, self-hosted system for running an event:
+A small, self-hosted system for running an event, styled as an 80s hardware terminal (see [docs/DESIGN.md](docs/DESIGN.md)):
 
-1. **Register** – an Apple-style web form collects Full Name, Email, Organization and Contact Number into SQLite.
+1. **Register** – a web form (a four-line CRT screen) collects Full Name, Email, Organization and Contact Number into SQLite.
 2. **Generate** – every new registration gets a unique ticket ID and a QR code PNG (`data/qrcodes/`).
 3. **Email** – the attendee is emailed their ticket with the QR embedded inline (and attached as a PNG).
 4. **Check in** – staff scan the QR with a phone/tablet camera or a USB/Bluetooth barcode scanner and the attendee is marked **Checked in**. Duplicate and invalid tickets are flagged.
@@ -20,12 +20,20 @@ python app.py                 # http://localhost:5000
 
 | Page | URL | Who |
 | --- | --- | --- |
-| Registration form | `/` | public |
+| Prompt (landing) | `/` | public |
+| Booking (registration form) | `/register` | public |
+| Event view (date, venue, schedule…) | `/event` | public |
 | Ticket (shown after registering) | `/ticket/<id>` | attendee |
 | Scanner | `/checkin` | staff (PIN) |
 | Attendees dashboard | `/admin` | staff (PIN) |
 
 The staff PIN is `STAFF_PIN` in `.env`. If unset, a random 6-digit PIN is printed in the terminal at startup.
+
+## Customising the event
+
+- Name, date and venue: `EVENT_NAME`, `EVENT_DATE`, `EVENT_LOCATION` in `.env`. The wordmark engraved on the device is the first word of the name.
+- Event view content (schedule, speakers, sponsors…): edit [`event.json`](event.json). Each item has a coin icon (`calendar`, `map-pin`, `clock`, `mic`, `ticket`, `users`), a colour and rows of text.
+- Look and feel: design tokens are CSS custom properties at the top of `static/style.css`; sounds and animations live in `static/device.js`. Sound can be toggled in the nav bar and is always off on staff pages. Motion respects `prefers-reduced-motion`.
 
 ## Email setup
 

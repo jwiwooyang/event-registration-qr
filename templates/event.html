@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_ui.html" import device, coin, icon with context %}
+{% block title %}Event · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap wide">
+  <header class="hero">
+    <div class="eyebrow enter">Event view</div>
+    <h1 class="enter d1">{{ config.EVENT_NAME }}</h1>
+    <p class="lede enter d2">{{ config.EVENT_DATE }}<br>{{ config.EVENT_LOCATION }}</p>
+  </header>
+
+  <div class="slots enter d3" role="tablist" aria-label="Event details">
+    {% for it in items %}
+    <button class="slot" role="tab" id="tab-{{ it.key }}" data-key="{{ it.key }}" aria-controls="panel-{{ it.key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">
+      {{ coin(it.icon, it.color) }}<span class="pillar" aria-hidden="true"></span><span class="slot-label">{{ it.label }}</span>
+    </button>
+    {% endfor %}
+  </div>
+
+  <div class="enter d4" style="max-width:760px;margin:12px auto 0">
+  {% call device(status='ITEM 1/' ~ items|length) %}
+    <div class="bezel"><div class="crt" style="min-height:230px">
+      <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · EVENT INFO · READY.</div>
+      {% for it in items %}
+      <section class="panel" role="tabpanel" id="panel-{{ it.key }}" aria-labelledby="tab-{{ it.key }}" {{ 'hidden' if not loop.first }} tabindex="0">
+        <h2>{{ it.title }}</h2>
+        <ul class="rows">
+          {% for r in it.rows %}<li>{% if r|length > 1 %}<span class="t">{{ r[0] }}</span><span>{{ r[1] }}</span>{% else %}<span>&gt; {{ r[0] }}</span>{% endif %}</li>{% endfor %}
+        </ul>
+      </section>
+      {% endfor %}
+      <div class="roll" aria-hidden="true"></div>
+    </div></div>
+    <div class="controls">
+      <span class="engraved dim">← → to switch</span>
+      <div class="send">
+        <span class="engraved"><i class="led-dot"></i>Admit one</span>
+        <a class="key primary" href="{{ url_for('register') }}">Get your ticket {{ icon('enter') }}</a>
+      </div>
+    </div>
+  {% endcall %}
+  </div>
+</main>
+{% endblock %}

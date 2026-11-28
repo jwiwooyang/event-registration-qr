@@ -8,7 +8,7 @@
   const ICONS = { ok: '✓', duplicate: '!', invalid: '✕' };
 
   function show(kind, title, line) {
-    result.className = 'result ' + kind;
+    result.className = 'crt result ' + kind;
     result.innerHTML = '';
     const icon = Object.assign(document.createElement('div'), { className: 'icon', textContent: ICONS[kind] || '⌁' });
     const h = Object.assign(document.createElement('h3'), { textContent: title });

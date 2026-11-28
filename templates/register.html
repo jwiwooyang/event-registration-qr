@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_ui.html" import device, icon with context %}
+{% block title %}Register · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <header class="hero">
+    <div class="eyebrow enter">Booking · 4 fields</div>
+    <h1 class="enter d1">Reserve your spot.</h1>
+    <p class="lede enter d2">Your ticket arrives by email in seconds.</p>
+  </header>
+
+  <div class="enter d3">
+  {% call device(status='INPUT 0/4') %}
+    <form id="reg" method="post" action="{{ url_for('register') }}" novalidate>
+      <div class="bezel"><div class="crt">
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · REGISTRATION · READY.</div>
+        {% macro line(name, label, type, auto, ph) %}
+        <label class="line {{ 'bad' if errors.get(name) }}" for="{{ name }}">
+          <span class="gt" aria-hidden="true">&gt;</span>
+          <span class="k">{{ label }}</span>
+          <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ form.get(name, '') }}" autocomplete="{{ auto }}" placeholder="{{ ph }}" required
+                 {% if errors.get(name) %}aria-invalid="true" aria-describedby="{{ name }}-err"{% endif %}>
+        </label>
+        {% if errors.get(name) %}<div class="crt-err" id="{{ name }}-err" role="alert">! {{ errors[name] }}</div>{% endif %}
+        {% endmacro %}
+        {{ line('full_name', 'Name', 'text', 'name', 'Jane Appleseed') }}
+        {{ line('email', 'Email', 'email', 'email', 'jane@example.com') }}
+        {{ line('organization', 'Organization', 'text', 'organization', 'Acme Inc.') }}
+        {{ line('phone', 'Phone', 'tel', 'tel', '+1 415 555 0123') }}
+        <div class="sr-only" aria-hidden="true" style="position:absolute;left:-9999px"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+        <div class="roll" aria-hidden="true"></div>
+      </div></div>
+      <div class="controls">
+        <div class="left-ctl"><span class="engraved dim">We only use your details for this event</span></div>
+        <div class="send">
+          <span class="engraved"><i class="led-dot"></i>Transmit</span>
+          <button class="key primary" type="submit">Register {{ icon('enter') }}</button>
+        </div>
+      </div>
+    </form>
+  {% endcall %}
+  </div>
+  <p class="hint enter d5"><span>tab next line</span> &nbsp;·&nbsp; <span>&#8629; on last line to register</span></p>
+</main>
+{% endblock %}

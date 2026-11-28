@@ -132,3 +132,33 @@ def test_staff_routes_require_login(client):
 def test_csv_export_neutralises_formulas(app, client, staff):
     register(client, organization="=HYPERLINK(1)")
     assert "'=HYPERLINK(1)" in staff.get("/admin/export.csv").get_data(as_text=True)
+
+
+# Pages render ------------------------------------------------------------------------
+@pytest.mark.parametrize("path", ["/", "/register", "/event", "/login"])
+def test_public_pages_render(client, path):
+    r = client.get(path)
+    assert r.status_code == 200 and b"device" in r.data
+
+
+def test_event_view_lists_all_items(client):
+    html = client.get("/event").get_data(as_text=True)
+    for key in ("date", "venue", "schedule", "speakers", "tickets", "sponsors"):
+        assert f'id="panel-{key}"' in html
+
+
+def test_ticket_page_shows_qr_and_id(app, client):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    html = client.get(f"/ticket/{code}").get_data(as_text=True)
+    assert code in html and f"/ticket/{code}/qr.png" in html
+
+
+def test_error_lines_render_on_the_screen(client):
+    html = register(client, email="nope").get_data(as_text=True)
+    assert 'id="email-err"' in html and "valid email" in html
+
+
+def test_staff_pages_render_when_signed_in(staff):
+    for p in ("/checkin", "/admin"):
+        assert staff.get(p).status_code == 200

@@ -1,13 +1,25 @@
 {% extends "base.html" %}
+{% from "_ui.html" import device, icon with context %}
 {% block title %}Staff · {{ config.EVENT_NAME }}{% endblock %}
+{% block sound %}off{% endblock %}
 {% block body %}
 <main class="wrap">
-  <form class="card center-card" method="post" autocomplete="off">
-    <h1>Staff sign in</h1>
-    <p class="lede" style="font-size:17px;margin-bottom:24px">Enter the event PIN to open check-in.</p>
-    <div class="field"><input class="pin {% if error %}invalid{% endif %}" type="password" name="pin" inputmode="numeric" aria-label="PIN" autofocus required></div>
-    {% if error %}<div class="error" style="margin:-8px 0 14px">{{ error }}</div>{% endif %}
-    <button class="btn block" type="submit">Continue</button>
-  </form>
+  <header class="hero"><div class="eyebrow">Staff access</div><h1 style="font-size:clamp(2.2rem,5vw,3.2rem)">Enter PIN</h1></header>
+  <div class="enter d2" style="margin-top:36px">
+  {% call device(status='LOCKED', narrow=true) %}
+    <form method="post" autocomplete="off">
+      <div class="bezel"><div class="crt">
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · STAFF · LOCKED.</div>
+        <label class="line {{ 'bad' if error }}" for="pin">
+          <span class="gt" aria-hidden="true">&gt;</span><span class="k">PIN</span>
+          <input id="pin" name="pin" type="password" inputmode="numeric" autofocus required {% if error %}aria-invalid="true" aria-describedby="pin-err"{% endif %}>
+        </label>
+        {% if error %}<div class="crt-err" id="pin-err" role="alert">! {{ error }}</div>{% endif %}
+        <div class="roll" aria-hidden="true"></div>
+      </div></div>
+      <div class="controls" style="justify-content:flex-end"><button class="key primary" type="submit">Unlock {{ icon('enter') }}</button></div>
+    </form>
+  {% endcall %}
+  </div>
 </main>
 {% endblock %}

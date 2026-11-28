@@ -1,38 +1,46 @@
 {% extends "base.html" %}
+{% from "_ui.html" import device, icon with context %}
 {% block body %}
 <main class="wrap">
   <header class="hero">
-    <p class="eyebrow">You're invited</p>
-    <h1>{{ config.EVENT_NAME }}</h1>
-    <p class="lede">Reserve your spot. Your ticket arrives by email in seconds.</p>
-    <div class="meta"><span>{{ config.EVENT_DATE }}</span><span>{{ config.EVENT_LOCATION }}</span></div>
+    <div class="eyebrow enter">Event terminal · registration open</div>
+    <h1 class="enter d1">{{ config.EVENT_NAME }}</h1>
+    <p class="lede enter d2">{{ config.EVENT_DATE }}<br>{{ config.EVENT_LOCATION }}</p>
   </header>
 
-  <form class="card form-card" method="post" action="{{ url_for('register') }}" novalidate>
-    {% macro field(name, label, type='text', autocomplete='', placeholder='') %}
-    <div class="field">
-      <label for="{{ name }}">{{ label }}</label>
-      <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ form.get(name, '') }}"
-             autocomplete="{{ autocomplete }}" placeholder="{{ placeholder }}" required
-             {% if errors.get(name) %}class="invalid" aria-invalid="true" aria-describedby="{{ name }}-err"{% endif %}>
-      {% if errors.get(name) %}<div class="error" id="{{ name }}-err">{{ errors[name] }}</div>{% endif %}
-    </div>
-    {% endmacro %}
+  <div class="enter d3">
+  {% call device(status='READY') %}
+    <form id="prompt-form" method="get" action="{{ url_for('register') }}">
+      <div class="bezel"><div class="crt">
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · REGISTRATION OPEN · READY.</div>
+        <div class="prompt">
+          <span class="gt" aria-hidden="true">&gt;</span>
+          <div class="field-wrap">
+            <div class="ghost" aria-hidden="true" data-ghost='["Register me for the summit", "What is the schedule?", "Where is the venue?", "How much is a ticket?"]'></div>
+            <textarea id="prompt" aria-label="What would you like to do?" rows="2" autocomplete="off" spellcheck="false"></textarea>
+          </div>
+        </div>
+        <div class="roll" aria-hidden="true"></div>
+      </div></div>
+      <div class="controls">
+        <div class="left-ctl">
+          <span class="engraved">Quick keys F1–F4</span>
+        </div>
+        <div class="send">
+          <span class="engraved"><i class="led-dot"></i>Transmit</span>
+          <button class="key primary" type="submit">Start {{ icon('enter') }}</button>
+        </div>
+      </div>
+    </form>
+  {% endcall %}
+  </div>
 
-    {{ field('full_name', 'Full name', 'text', 'name', 'Jane Appleseed') }}
-    {{ field('email', 'Email address', 'email', 'email', 'jane@example.com') }}
-    {{ field('organization', 'Organization', 'text', 'organization', 'Acme Inc.') }}
-    {{ field('phone', 'Contact number', 'tel', 'tel', '+1 415 555 0123') }}
-
-    <div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
-    <button class="btn block" type="submit">Register</button>
-    <p class="fineprint">We'll only use your details for this event.</p>
-  </form>
+  <div class="suggest enter d4">
+    <button type="button" class="key small sug" data-text="Register me for the summit"><span class="fn" aria-hidden="true">F1</span>Register</button>
+    <button type="button" class="key small sug" data-text="What is the schedule?"><span class="fn" aria-hidden="true">F2</span>See the schedule</button>
+    <button type="button" class="key small sug" data-text="Where is the venue?"><span class="fn" aria-hidden="true">F3</span>Find the venue</button>
+    <button type="button" class="key small sug" data-text="How much is a ticket?"><span class="fn" aria-hidden="true">F4</span>Tickets</button>
+  </div>
+  <p class="hint enter d5"><span>&#8629; start</span> &nbsp;·&nbsp; <span>shift &#8629; new line</span> &nbsp;·&nbsp; <span>ctrl/&#8984; K focus</span></p>
 </main>
-<script>
-  // Clear a field's error styling as soon as the person edits it.
-  document.querySelectorAll('input.invalid').forEach(i => i.addEventListener('input', () => {
-    i.classList.remove('invalid'); const e = document.getElementById(i.id + '-err'); if (e) e.remove();
-  }, { once: true }));
-</script>
 {% endblock %}

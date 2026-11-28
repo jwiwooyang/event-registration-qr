@@ -3,23 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <title>{% block title %}{{ config.EVENT_NAME }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body data-sound="{% block sound %}on{% endblock %}">
   <nav class="nav">
-    <a class="brand" href="{{ url_for('index') }}">{{ config.EVENT_NAME }}</a>
+    <a class="brand" href="{{ url_for('index') }}"><i aria-hidden="true"></i>{{ config.EVENT_NAME }}</a>
     <div class="nav-links">
       {% if session.get('staff') %}
         <a href="{{ url_for('checkin') }}">Check-in</a>
         <a href="{{ url_for('admin') }}">Attendees</a>
-        <form method="post" action="{{ url_for('logout') }}" style="margin:0"><button type="submit">Sign out</button></form>
+        <form method="post" action="{{ url_for('logout') }}"><button type="submit">Sign out</button></form>
       {% else %}
+        <a href="{{ url_for('event') }}">Event</a>
+        <a href="{{ url_for('register') }}">Register</a>
+        <button type="button" id="sound-toggle" aria-pressed="true">Sound on</button>
         <a href="{{ url_for('login') }}">Staff</a>
       {% endif %}
     </div>
   </nav>
   {% block body %}{% endblock %}
+  <script src="{{ url_for('static', filename='device.js') }}"></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

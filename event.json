@@ -1,0 +1,16 @@
+{
+  "items": [
+    { "key": "date", "label": "Date", "icon": "calendar", "color": "#F29A2E", "title": "Saturday, March 20, 2027",
+      "rows": [["08:30", "Doors open"], ["09:00", "Opening keynote"], ["18:00", "Close and mixer"]] },
+    { "key": "venue", "label": "Venue", "icon": "map-pin", "color": "#1D5FE0", "title": "Moscone Center",
+      "rows": [["747 Howard St, San Francisco, CA"], ["Main entrance on Howard St"], ["BART: Powell or Montgomery, 10 min walk"]] },
+    { "key": "schedule", "label": "Schedule", "icon": "clock", "color": "#16A34A", "title": "Schedule",
+      "rows": [["09:00", "Opening keynote"], ["10:30", "Workshops, round 1"], ["12:00", "Lunch"], ["13:30", "Workshops, round 2"], ["16:00", "Closing panel"]] },
+    { "key": "speakers", "label": "Speakers", "icon": "mic", "color": "#8B22E0", "title": "Speakers",
+      "rows": [["Ada Okafor", "Keynote"], ["Ravi Menon", "Workshop: shipping small"], ["Lena Fischer", "Closing panel host"]] },
+    { "key": "tickets", "label": "Tickets", "icon": "ticket", "color": "#E8222B", "title": "Tickets",
+      "rows": [["Free registration. Limited seats."], ["Your QR ticket is emailed instantly."], ["Bring the QR on your phone or printed."]] },
+    { "key": "sponsors", "label": "Sponsors", "icon": "users", "color": "#1A9CC0", "title": "Sponsors",
+      "rows": [["Acme Inc."], ["Globex"], ["Initech"]] }
+  ]
+}

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 import os
 import re
@@ -68,6 +69,9 @@ def create_app(overrides: dict | None = None) -> Flask:
     )
     if overrides:
         app.config.update(overrides)
+    # Short wordmark engraved on the device: first word of the event name.
+    app.config.setdefault("BRAND", (app.config["EVENT_NAME"].split() or ["EVENT"])[0].upper()[:12])
+    event_file = Path(os.getenv("EVENT_FILE", Path(__file__).parent / "event.json"))
 
     data_dir = Path(app.config["DATA_DIR"])
     (data_dir / "qrcodes").mkdir(parents=True, exist_ok=True)
@@ -138,7 +142,9 @@ def create_app(overrides: dict | None = None) -> Flask:
         )
         cid = make_msgid(domain="events.local")
         msg.add_alternative(
-            render_template("email.html", a=a, cid=cid[1:-1], cfg=cfg), subtype="html")
+            render_template("email.html", a=a, cid=cid[1:-1], cfg=cfg,
+                            ticket_url=url_for("ticket", ticket_id=a["ticket_id"], _external=True)),
+            subtype="html")
         msg.get_payload()[1].add_related(png, "image", "png", cid=cid)
         msg.add_attachment(png, maintype="image", subtype="png",
                            filename=f"ticket-{a['ticket_id']}.png")
@@ -172,7 +178,20 @@ def create_app(overrides: dict | None = None) -> Flask:
     # ------------------------------------------------------------ public pages
     @app.get("/")
     def index():
-        return render_template("index.html", form={}, errors={})
+        return render_template("index.html")
+
+    @app.get("/event")
+    def event():
+        try:
+            items = json.loads(event_file.read_text())["items"]
+        except (OSError, ValueError, KeyError):
+            log.exception("Could not read %s", event_file)
+            items = []
+        return render_template("event.html", items=items)
+
+    @app.get("/register")
+    def register_form():
+        return render_template("register.html", form={}, errors={})
 
     @app.post("/register")
     def register():
@@ -205,7 +224,7 @@ def create_app(overrides: dict | None = None) -> Flask:
             except sqlite3.IntegrityError:
                 errors["email"] = "This email is already registered. Check your inbox for your ticket."
         if errors:
-            return render_template("index.html", form=form, errors=errors), 422
+            return render_template("register.html", form=form, errors=errors), 422
 
         a = db().execute("SELECT * FROM attendees WHERE ticket_id=?", (ticket_id,)).fetchone()
         make_qr(ticket_id)
