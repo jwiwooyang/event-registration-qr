@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="wrap">
+  <header class="hero">
+    <p class="eyebrow">You're invited</p>
+    <h1>{{ config.EVENT_NAME }}</h1>
+    <p class="lede">Reserve your spot. Your ticket arrives by email in seconds.</p>
+    <div class="meta"><span>{{ config.EVENT_DATE }}</span><span>{{ config.EVENT_LOCATION }}</span></div>
+  </header>
+
+  <form class="card form-card" method="post" action="{{ url_for('register') }}" novalidate>
+    {% macro field(name, label, type='text', autocomplete='', placeholder='') %}
+    <div class="field">
+      <label for="{{ name }}">{{ label }}</label>
+      <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ form.get(name, '') }}"
+             autocomplete="{{ autocomplete }}" placeholder="{{ placeholder }}" required
+             {% if errors.get(name) %}class="invalid" aria-invalid="true" aria-describedby="{{ name }}-err"{% endif %}>
+      {% if errors.get(name) %}<div class="error" id="{{ name }}-err">{{ errors[name] }}</div>{% endif %}
+    </div>
+    {% endmacro %}
+
+    {{ field('full_name', 'Full name', 'text', 'name', 'Jane Appleseed') }}
+    {{ field('email', 'Email address', 'email', 'email', 'jane@example.com') }}
+    {{ field('organization', 'Organization', 'text', 'organization', 'Acme Inc.') }}
+    {{ field('phone', 'Contact number', 'tel', 'tel', '+1 415 555 0123') }}
+
+    <div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+    <button class="btn block" type="submit">Register</button>
+    <p class="fineprint">We'll only use your details for this event.</p>
+  </form>
+</main>
+<script>
+  // Clear a field's error styling as soon as the person edits it.
+  document.querySelectorAll('input.invalid').forEach(i => i.addEventListener('input', () => {
+    i.classList.remove('invalid'); const e = document.getElementById(i.id + '-err'); if (e) e.remove();
+  }, { once: true }));
+</script>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Your ticket · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <header class="hero" style="padding-bottom:28px">
+    <h1 style="font-size:clamp(34px,6vw,52px)">You're in, {{ a.full_name.split()[0] }}.</h1>
+    <p class="lede">
+      {% if a.email_status in ('sent', 'saved') %}We've emailed your ticket to <b>{{ a.email }}</b>.
+      {% else %}We couldn't send the email just now, so keep this page handy.{% endif %}
+    </p>
+  </header>
+  <section class="card ticket">
+    <div class="check">✓</div>
+    <h2>{{ a.full_name }}</h2>
+    <p>{{ a.organization }}</p>
+    <img class="qr" src="{{ url_for('ticket_qr', ticket_id=a.ticket_id) }}" alt="Your ticket QR code">
+    <div class="code">{{ a.ticket_id }}</div>
+    <div class="perf"></div>
+    <p>{{ config.EVENT_NAME }}</p>
+    <p>{{ config.EVENT_DATE }}</p>
+    <p>{{ config.EVENT_LOCATION }}</p>
+    <p style="margin-top:22px"><a class="btn small" href="{{ url_for('ticket_qr', ticket_id=a.ticket_id) }}" download="ticket-{{ a.ticket_id }}.png">Save QR code</a></p>
+  </section>
+</main>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Check-in · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <h1 class="page-title">Check-in</h1>
+  <div class="stats">
+    <div class="stat"><b id="s-in">{{ stats.checked_in }}</b><span>Checked in</span></div>
+    <div class="stat"><b id="s-left">{{ stats.total - stats.checked_in }}</b><span>Still expected</span></div>
+    <div class="stat"><b id="s-total">{{ stats.total }}</b><span>Registered</span></div>
+  </div>
+
+  <div class="scanner">
+    <div>
+      <div class="viewfinder" id="vf">
+        <video id="video" playsinline muted></video>
+        <div class="reticle"></div>
+        <div class="off" id="off">Camera is off.<br>Tap “Start camera” to scan tickets.</div>
+      </div>
+      <div class="manual">
+        <button class="btn" id="cam-btn" type="button" style="flex:0 0 auto">Start camera</button>
+        <form id="manual-form" style="display:flex;gap:10px;flex:1;margin:0">
+          <input class="big" id="manual" placeholder="Type or scan a code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <button class="btn ghost" type="submit">Check in</button>
+        </form>
+      </div>
+      <p class="fineprint" style="text-align:left">A USB or Bluetooth barcode scanner works too: click the field above and scan.</p>
+    </div>
+    <div class="result" id="result" aria-live="polite">
+      <div class="icon">⌁</div><h3>Ready to scan</h3><p>Point the camera at a ticket QR code.</p>
+    </div>
+  </div>
+</main>
+<canvas id="canvas" hidden></canvas>
+<script src="{{ url_for('static', filename='vendor/jsQR.js') }}"></script>
+<script src="{{ url_for('static', filename='checkin.js') }}"></script>
+{% endblock %}

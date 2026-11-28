@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Staff · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <form class="card center-card" method="post" autocomplete="off">
+    <h1>Staff sign in</h1>
+    <p class="lede" style="font-size:17px;margin-bottom:24px">Enter the event PIN to open check-in.</p>
+    <div class="field"><input class="pin {% if error %}invalid{% endif %}" type="password" name="pin" inputmode="numeric" aria-label="PIN" autofocus required></div>
+    {% if error %}<div class="error" style="margin:-8px 0 14px">{{ error }}</div>{% endif %}
+    <button class="btn block" type="submit">Continue</button>
+  </form>
+</main>
+{% endblock %}

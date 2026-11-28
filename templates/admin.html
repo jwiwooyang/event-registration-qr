@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Attendees · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <h1 class="page-title">Attendees</h1>
+  <div class="stats">
+    <div class="stat"><b>{{ stats.total }}</b><span>Registered</span></div>
+    <div class="stat"><b>{{ stats.checked_in }}</b><span>Checked in</span></div>
+    <div class="stat"><b>{{ stats.total - stats.checked_in }}</b><span>Still expected</span></div>
+  </div>
+  <div class="toolbar">
+    <input type="text" id="filter" placeholder="Search name, email, organization" aria-label="Search attendees">
+    <a class="btn small" href="{{ url_for('export_csv') }}">Export CSV</a>
+  </div>
+  <div class="table-wrap">
+    <table id="tbl">
+      <thead><tr><th>Attendee</th><th>Organization</th><th>Ticket</th><th>Email</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr data-code="{{ r.ticket_id }}">
+          <td><b>{{ r.full_name }}</b><div class="sub">{{ r.email }} · {{ r.phone }}</div></td>
+          <td>{{ r.organization }}</td>
+          <td class="sub" style="font-family:ui-monospace,Menlo,monospace">{{ r.ticket_id }}</td>
+          <td>{% if r.email_status == 'failed' %}<span class="pill bad">Failed</span>
+              {% elif r.email_status == 'sent' %}<span class="pill in">Sent</span>
+              {% else %}<span class="pill wait">{{ 'Saved locally' if r.email_status == 'saved' else 'Pending' }}</span>{% endif %}</td>
+          <td>{% if r.checked_in_at %}<span class="pill in">Checked in</span>{% else %}<span class="pill wait">Expected</span>{% endif %}</td>
+          <td class="row-actions">
+            <button class="btn ghost small" data-act="resend">Resend</button>
+            {% if r.checked_in_at %}<button class="btn ghost small" data-act="undo">Undo</button>
+            {% else %}<button class="btn ghost small" data-act="checkin">Check in</button>{% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="sub" style="text-align:center;padding:40px">No registrations yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</main>
+<script>
+  const tbl = document.getElementById('tbl');
+  document.getElementById('filter').addEventListener('input', (e) => {
+    const q = e.target.value.toLowerCase();
+    tbl.querySelectorAll('tbody tr[data-code]').forEach(r => r.hidden = !r.textContent.toLowerCase().includes(q));
+  });
+  tbl.addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const code = b.closest('tr').dataset.code, act = b.dataset.act;
+    b.disabled = true;
+    const res = await fetch('/api/' + (act === 'resend' ? 'resend' : act === 'undo' ? 'undo' : 'checkin'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+    if (act === 'resend') { b.textContent = res.ok ? 'Sent ✓' : 'Failed'; b.disabled = false; return; }
+    location.reload();
+  });
+</script>
+{% endblock %}
