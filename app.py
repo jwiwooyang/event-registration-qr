@@ -154,7 +154,7 @@ def create_app(overrides: dict | None = None) -> Flask:
         SMTP_USER=os.getenv("SMTP_USER", ""),
         SMTP_PASSWORD=os.getenv("SMTP_PASSWORD", ""),
         MAIL_FROM=os.getenv("MAIL_FROM", ""),
-        PUBLIC_URL=os.getenv("PUBLIC_URL", ""),
+        PUBLIC_URL=os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL", ""),  # Render sets the latter
         LOGIN_LIMIT=int(os.getenv("LOGIN_LIMIT", "5")),          # wrong PINs per 15 min per IP
         REGISTER_LIMIT=int(os.getenv("REGISTER_LIMIT", "20")),   # registrations per hour per IP
         CAPACITY=int(os.getenv("CAPACITY", "0")),                # 0 = unlimited

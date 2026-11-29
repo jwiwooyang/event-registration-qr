@@ -25,7 +25,7 @@ Aim for "0 to fix" from `doctor`, and "All checks passed" from the smoke test. T
 | 4. Scanner | The decode and check-in logic works, and the phone layout was checked in the iOS Simulator. **Never scanned with a real camera.** | Section C. |
 
 ## A. Hosting
-- [ ] Pick a host with a **persistent disk**. The app keeps everything in `data/` (database, QR images, backups). Hosts with a temporary filesystem wipe it on restart.
+- [ ] Follow [DEPLOY.md](DEPLOY.md) (Render blueprint included). Pick a host with a **persistent disk**. The app keeps everything in `data/` (database, QR images, backups). Hosts with a temporary filesystem wipe it on restart.
 - [ ] Use **Python 3.10 or later**, so you get the patched Pillow and python-dotenv.
 - [ ] Install from the lock file: `pip install -r requirements-lock.txt` (gunicorn is included).
 - [ ] Start it with `gunicorn app:app`. The repo's `gunicorn.conf.py` sets one worker with four threads and reads `PORT`, so the rate limits and the email-retry thread live in one process. A `Procfile` is included for hosts that use one.

@@ -884,3 +884,32 @@ def test_the_smoke_test_script_passes_against_a_running_server(tmp_path, monkeyp
     finally:
         server.shutdown()
     assert "All checks passed" in capsys.readouterr().out and rows(app) == []  # it cleaned up after itself
+
+
+# Round 8: hosting files stay in step with the app --------------------------------------------------
+def test_render_url_is_used_for_links_unless_public_url_is_set(tmp_path, monkeypatch):
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://my-app.onrender.com")
+    assert create_app({"DATA_DIR": tmp_path / "a", "STAFF_PIN": "1"}).config["PUBLIC_URL"] == "https://my-app.onrender.com"
+    monkeypatch.setenv("PUBLIC_URL", "https://tickets.example.org")
+    assert create_app({"DATA_DIR": tmp_path / "b", "STAFF_PIN": "1"}).config["PUBLIC_URL"] == "https://tickets.example.org"
+
+
+def test_render_blueprint_only_sets_things_the_app_reads():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    blueprint = (root / "render.yaml").read_text()
+    source = (root / "app.py").read_text()
+    keys = re.findall(r"^\s+- key: (\w+)", blueprint, re.M)
+    assert keys, "no env vars found in render.yaml"
+    for key in keys:
+        assert f'"{key}"' in source, f"render.yaml sets {key} but app.py never reads it"
+    assert "healthCheckPath: /healthz" in blueprint and "startCommand: gunicorn app:app" in blueprint
+    assert re.search(r"key: DATA_DIR[^\n]*\n\s+value: /var/data", blueprint) and "mountPath: /var/data" in blueprint
+
+
+def test_python_version_file_matches_what_ci_tests():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    version = (root / ".python-version").read_text().strip()
+    assert f'"{version}"' in (root / ".github" / "workflows" / "tests.yml").read_text()

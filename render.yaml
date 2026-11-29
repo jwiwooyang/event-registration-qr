@@ -1,0 +1,45 @@
+# Render blueprint: New > Blueprint, pick this repo, and Render creates the service and its disk.
+# Needs a paid instance: persistent disks are not available on the free plan, and the free plan blocks
+# outgoing mail ports (587), which tickets need. See docs/DEPLOY.md.
+services:
+  - type: web
+    name: event-registration
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements-lock.txt
+    startCommand: gunicorn app:app        # settings live in gunicorn.conf.py; it listens on Render's $PORT
+    healthCheckPath: /healthz
+    disk:
+      name: event-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR                      # the database, QR images and backups live on the disk
+        value: /var/data
+      - key: TRUST_PROXY                   # Render sits in front of the app
+        value: "1"
+      - key: SMTP_PORT
+        value: "587"
+      # PUBLIC_URL is taken from Render's RENDER_EXTERNAL_URL automatically. Set PUBLIC_URL yourself once
+      # you add a custom domain.
+      # The values below are asked for when the blueprint is created.
+      - key: STAFF_PIN
+        sync: false
+      - key: EVENT_NAME
+        sync: false
+      - key: EVENT_DATE
+        sync: false
+      - key: EVENT_LOCATION
+        sync: false
+      - key: ORGANIZER_NAME
+        sync: false
+      - key: PRIVACY_CONTACT
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        sync: false
