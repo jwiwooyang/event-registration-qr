@@ -366,8 +366,9 @@ def create_app(overrides: dict | None = None) -> Flask:
                     s.login(cfg["SMTP_USER"], cfg["SMTP_PASSWORD"])
                 s.send_message(msg)
             return "sent"
-        except Exception:
+        except Exception as exc:
             log.exception("Failed to send ticket email for %s", ticket_id)
+            app.last_email_error = f"{type(exc).__name__}: {exc}"
             return "failed"
 
     def set_email_status(ticket_id: str, status: str):
@@ -890,6 +891,145 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     if app.config["BACKUP_EVERY_HOURS"] > 0 and not app.config.get("TESTING") and app.config.get("AUTO_BACKUP", True):
         threading.Thread(target=backup_loop, daemon=True).start()
+
+    WEAK_PINS = {"123456", "654321", "000000", "111111", "123123", "121212", "112233", "999999"}
+
+    def run_doctor(check_smtp: bool = True) -> list[tuple[str, str]]:
+        """Readiness checks for going live. Returns [(level, message)], level is ok / warn / fail."""
+        import sys as _sys
+        cfg, out = app.config, []
+
+        def add(level, msg):
+            out.append((level, msg))
+
+        v = _sys.version_info
+        if v >= (3, 10):
+            add("ok", f"Python {v.major}.{v.minor}: gets the patched Pillow and python-dotenv")
+        else:
+            add("warn", f"Python {v.major}.{v.minor}: use 3.10+ in production to get the patched Pillow and python-dotenv")
+
+        pin = os.getenv("STAFF_PIN", "")
+        if not pin:
+            add("warn", f"STAFF_PIN is not set: a PIN was generated and is kept in {data_dir / 'staff_pin'}. Choose your own")
+        elif pin in WEAK_PINS or len(set(pin)) == 1 or len(pin) < 6:
+            add("fail", "STAFF_PIN is easy to guess: use 6+ digits that are not a pattern")
+        else:
+            add("ok", "STAFF_PIN is set")
+
+        url = cfg["PUBLIC_URL"]
+        if not url:
+            add("fail", "PUBLIC_URL is not set: links in emails would point at whatever host served the request")
+        elif not url.startswith("https://"):
+            add("warn", "PUBLIC_URL is not https://: phone cameras will refuse to scan, and logins travel unprotected")
+        else:
+            add("ok", f"PUBLIC_URL is {url}")
+        if url.startswith("https://") and os.getenv("TRUST_PROXY") != "1":
+            add("warn", "TRUST_PROXY is not set: if a proxy or host sits in front, every visitor looks like one IP to the rate limits")
+
+        if cfg["EVENT_NAME"] == "Event Registration" or "to be announced" in cfg["EVENT_DATE"] + cfg["EVENT_LOCATION"]:
+            add("warn", "EVENT_NAME / EVENT_DATE / EVENT_LOCATION still have their placeholder values")
+        else:
+            add("ok", f"Event: {cfg['EVENT_NAME']}, {cfg['EVENT_DATE']}, {cfg['EVENT_LOCATION']}")
+
+        if not cfg["PRIVACY_CONTACT"]:
+            add("fail", "PRIVACY_CONTACT is not set: attendees are told to contact the organizers but given no address")
+        else:
+            add("ok", f"Privacy contact: {cfg['PRIVACY_CONTACT']}")
+        if not cfg["ORGANIZER_NAME"]:
+            add("warn", "ORGANIZER_NAME is not set: the privacy notice says 'The organizers'")
+
+        if not cfg["SMTP_HOST"]:
+            add("fail", "SMTP_HOST is not set: tickets are only saved as files in data/outbox, nothing is emailed")
+        elif check_smtp:
+            try:
+                with smtplib.SMTP(cfg["SMTP_HOST"], cfg["SMTP_PORT"], timeout=10) as sm:
+                    sm.starttls()
+                    if cfg["SMTP_USER"]:
+                        sm.login(cfg["SMTP_USER"], cfg["SMTP_PASSWORD"])
+                add("ok", f"SMTP login to {cfg['SMTP_HOST']}:{cfg['SMTP_PORT']} works. Run `flask --app app test-email you@inbox` to see a real ticket")
+            except Exception as exc:
+                add("fail", f"SMTP login to {cfg['SMTP_HOST']}:{cfg['SMTP_PORT']} failed: {type(exc).__name__}: {exc}")
+        else:
+            add("ok", f"SMTP host is {cfg['SMTP_HOST']} (login not tried)")
+        if cfg["SMTP_HOST"] and not (cfg["MAIL_FROM"] or cfg["SMTP_USER"]):
+            add("warn", "MAIL_FROM is not set")
+        if cfg["SMTP_HOST"] == "smtp.gmail.com":
+            add("warn", "Gmail allows about 500 emails a day: use a mail service for a bigger event")
+
+        try:
+            probe = data_dir / ".write-test"
+            probe.write_text("x")
+            probe.unlink()
+            add("ok", f"Data folder is writable: {data_dir}. Make sure it is on a persistent disk")
+        except OSError as exc:
+            add("fail", f"Cannot write to the data folder {data_dir}: {exc}")
+
+        try:
+            con = connect()
+            total = con.execute("SELECT COUNT(*) FROM attendees").fetchone()[0]
+            no_consent = con.execute("SELECT COUNT(*) FROM attendees WHERE consent_at IS NULL").fetchone()[0]
+            tests = con.execute("SELECT COUNT(*) FROM attendees WHERE lower(email) LIKE '%@example.%'").fetchone()[0]
+            failed = con.execute("SELECT COUNT(*) FROM attendees WHERE email_status='failed'").fetchone()[0]
+            version = con.execute("PRAGMA user_version").fetchone()[0]
+            con.close()
+            add("ok", f"Database opens (schema v{version}), {total} attendee(s)")
+            if no_consent:
+                add("warn", f"{no_consent} attendee(s) have no consent record (registered before the checkbox existed)")
+            if tests:
+                add("warn", f"{tests} attendee(s) have @example.* emails and look like test data: clear them before the event")
+            if failed:
+                add("warn", f"{failed} ticket(s) could not be emailed")
+        except sqlite3.Error as exc:
+            add("fail", f"Database problem: {exc}")
+
+        if cfg["BACKUP_EVERY_HOURS"] > 0:
+            copies = sorted((data_dir / "backups").glob("event-*.db"))
+            add("ok" if copies else "warn",
+                f"Automatic backups every {cfg['BACKUP_EVERY_HOURS']:g}h"
+                + (f", latest {copies[-1].name}" if copies else ", none made yet")
+                + ". Copy them off this server too")
+        else:
+            add("warn", "Automatic backups are off (BACKUP_EVERY_HOURS=0)")
+        return out
+
+    app.run_doctor = run_doctor
+
+    @app.cli.command("doctor")
+    @click.option("--skip-smtp", is_flag=True, help="Do not try to log in to the mail server.")
+    def doctor_command(skip_smtp):
+        """Check this installation is ready for a real event. Exits 1 if anything must be fixed."""
+        results = run_doctor(check_smtp=not skip_smtp)
+        marks = {"ok": "  ok    ", "warn": "  WARN  ", "fail": "  FIX   "}
+        for level, msg in results:
+            click.echo(marks[level] + msg)
+        fixes = sum(1 for lv, _ in results if lv == "fail")
+        warns = sum(1 for lv, _ in results if lv == "warn")
+        click.echo(f"\n{fixes} to fix, {warns} warning(s).")
+        if fixes:
+            raise SystemExit(1)
+
+    @app.cli.command("test-email")
+    @click.argument("to")
+    def test_email_command(to):
+        """Send a sample ticket email to TO, to prove delivery and that the QR shows in the message."""
+        if not EMAIL_RE.match(to):
+            raise click.UsageError("That does not look like an email address.")
+        fake = {"ticket_id": "TKT-TEST00000000", "full_name": "Test Attendee", "email": to,
+                "organization": "Test", "phone": "-"}
+        with app.test_request_context(base_url=app.config["PUBLIC_URL"] or "http://localhost"):
+            msg = build_ticket_message(fake)
+        app.last_email_error = ""
+        status = deliver(msg, fake["ticket_id"])
+        qr_path(fake["ticket_id"]).unlink(missing_ok=True)  # the sample ticket is not a real one
+        if status == "sent":
+            click.echo(f"Sent to {to}. Check the inbox (and the spam folder): the QR code should show in the message "
+                       "and the 'View ticket' link should open your real site. The ticket itself is only a sample.")
+        elif status == "saved":
+            click.echo("SMTP_HOST is not set, so nothing was sent. The message was saved to "
+                       f"{data_dir / 'outbox' / (fake['ticket_id'] + '.eml')} instead.")
+        else:
+            click.echo(f"Could not send: {app.last_email_error}", err=True)
+            raise SystemExit(1)
 
     @app.cli.command("purge")
     @click.option("--days", type=int, required=True,

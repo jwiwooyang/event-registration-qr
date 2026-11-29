@@ -787,3 +787,100 @@ def test_actions_are_written_to_the_log(app, client, staff, caplog):
     with caplog.at_level(logging.INFO, logger="events"):
         staff.post("/api/checkin", json={"code": code})
     assert any("audit action=checkin" in r.getMessage() and code in r.getMessage() for r in caplog.records)
+
+
+# Round 7: go-live tooling ----------------------------------------------------------------------
+READY = {"PUBLIC_URL": "https://events.example.org", "SMTP_HOST": "smtp.test", "SMTP_USER": "me@test",
+         "SMTP_PASSWORD": "pw", "MAIL_FROM": "tickets@example.org", "EVENT_NAME": "Spring Meetup",
+         "EVENT_DATE": "5 May, 6pm", "EVENT_LOCATION": "Town Hall", "PRIVACY_CONTACT": "privacy@example.org",
+         "ORGANIZER_NAME": "Example Org", "EMAIL_ASYNC": False}
+
+
+def levels(results):
+    return [lv for lv, _ in results]
+
+
+def test_doctor_passes_a_fully_configured_install(tmp_path, monkeypatch):
+    monkeypatch.setenv("STAFF_PIN", "483920"); monkeypatch.setenv("TRUST_PROXY", "1")
+    monkeypatch.setattr("app.smtplib.SMTP", FlakySMTP); FlakySMTP.attempts, FlakySMTP.fail_first = 0, 0
+    app = create_app({"DATA_DIR": tmp_path, **READY})
+    results = app.run_doctor()
+    assert "fail" not in levels(results), results
+    assert any("SMTP login" in m and lv == "ok" for lv, m in results)
+
+
+def test_doctor_lists_everything_still_to_do(tmp_path, monkeypatch):
+    monkeypatch.setenv("STAFF_PIN", "123456"); monkeypatch.delenv("TRUST_PROXY", raising=False)
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456"})
+    text = " | ".join(m for lv, m in app.run_doctor(check_smtp=False) if lv == "fail")
+    for needle in ("STAFF_PIN is easy to guess", "PUBLIC_URL is not set", "PRIVACY_CONTACT is not set", "SMTP_HOST is not set"):
+        assert needle in text
+    runner = app.test_cli_runner()
+    r = runner.invoke(args=["doctor", "--skip-smtp"])
+    assert r.exit_code == 1 and "to fix" in r.output
+
+
+def test_doctor_reports_a_broken_mail_login(tmp_path, monkeypatch):
+    class BadLogin(FlakySMTP):
+        def login(self, u, p): raise OSError("535 bad credentials")
+    monkeypatch.setenv("STAFF_PIN", "483920")
+    monkeypatch.setattr("app.smtplib.SMTP", BadLogin)
+    app = create_app({"DATA_DIR": tmp_path, **READY})
+    assert any(lv == "fail" and "535 bad credentials" in m for lv, m in app.run_doctor())
+
+
+def test_doctor_flags_test_data_and_missing_consent(app, client):
+    register(client, email="someone@example.com")
+    con = sqlite3.connect(app.config["DB_PATH"])
+    con.execute("UPDATE attendees SET consent_at=NULL"); con.commit(); con.close()
+    msgs = " | ".join(m for lv, m in app.run_doctor(check_smtp=False) if lv == "warn")
+    assert "no consent record" in msgs and "look like test data" in msgs
+
+
+def test_test_email_sends_a_sample_ticket_and_cleans_up(tmp_path, monkeypatch):
+    sent = []
+    class Rec(FlakySMTP):
+        def send_message(self, m): sent.append(m)
+    monkeypatch.setattr("app.smtplib.SMTP", Rec)
+    app = create_app({"DATA_DIR": tmp_path, **READY})
+    r = app.test_cli_runner().invoke(args=["test-email", "me@inbox.test"])
+    assert r.exit_code == 0 and "Sent to me@inbox.test" in r.output
+    msg = sent[0]
+    assert msg["To"] == "me@inbox.test"
+    html = msg.get_body(("html",)).get_content()
+    assert "https://events.example.org/ticket/TKT-TEST00000000" in html and "cid:" in html
+    assert not (tmp_path / "qrcodes" / "TKT-TEST00000000.png").exists()  # no stray fake ticket
+
+
+def test_test_email_without_smtp_says_nothing_was_sent(app):
+    r = app.test_cli_runner().invoke(args=["test-email", "me@inbox.test"])
+    assert r.exit_code == 0 and "nothing was sent" in r.output
+
+
+def test_test_email_reports_why_sending_failed(tmp_path, monkeypatch):
+    class Down(FlakySMTP):
+        def send_message(self, m): raise OSError("connection refused")
+    monkeypatch.setattr("app.smtplib.SMTP", Down)
+    app = create_app({"DATA_DIR": tmp_path, **READY})
+    r = app.test_cli_runner().invoke(args=["test-email", "me@inbox.test"])
+    assert r.exit_code == 1 and "connection refused" in r.output
+    assert app.test_cli_runner().invoke(args=["test-email", "not-an-email"]).exit_code != 0
+
+
+def test_the_smoke_test_script_passes_against_a_running_server(tmp_path, monkeypatch, capsys):
+    import importlib.util, threading
+    from pathlib import Path
+    from werkzeug.serving import make_server
+    spec = importlib.util.spec_from_file_location("smoke", Path(__file__).resolve().parent.parent / "scripts" / "smoke_test.py")
+    smoke = importlib.util.module_from_spec(spec); spec.loader.exec_module(smoke)
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "483920"})
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("STAFF_PIN", "483920")
+    monkeypatch.setattr("sys.argv", ["smoke_test.py", f"http://127.0.0.1:{server.server_port}"])
+    smoke.failures.clear()
+    try:
+        assert smoke.main() == 0
+    finally:
+        server.shutdown()
+    assert "All checks passed" in capsys.readouterr().out and rows(app) == []  # it cleaned up after itself
