@@ -13,7 +13,7 @@ Plus a staff **Attendees** dashboard (search, resend email, undo check-in, CSV e
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-lock.txt   # exact tested versions (requirements.txt lists the loose ones)
 cp .env.example .env          # optional, see below
 python app.py                 # http://localhost:8000
 ```
@@ -47,12 +47,24 @@ The staff PIN is `STAFF_PIN` in `.env`. If unset, a random 6-digit PIN is printe
 - Emails that fail or get stuck are retried automatically (after 2, 4, 8 and 16 minutes, up to 5 attempts in total); staff can still press **Resend**.
 - Ticket pages and QR images are sent with `private, no-store`, so proxies and shared caches never keep them.
 
+## Day-to-day operation
+
+- **Sign-in:** staff enter their name and the PIN. The name is written to the activity log next to every check-in, edit, resend and delete, and the session ends after `STAFF_SESSION_HOURS` (12).
+- **Attendees page:** search covers everyone (name, email, organization, phone, ticket id), 50 per page. Each row can be resent, **edited** (fix a typo; a changed email gets the ticket) or deleted. A **Duplicate?** tag appears when two registrations share a phone number. A banner appears if any ticket could not be emailed.
+- **Backups:** a copy of the database is made automatically every 24 hours into `data/backups/` (newest 14 kept, file permissions `600`). Run one by hand with `flask --app app backup`. These files contain personal data, so treat them like the database; copy them somewhere off the server too.
+- **Printing:** the ticket page has a Print button; the print layout is a plain black-and-white ticket.
+- **Logs:** one line per action (`audit action=checkin ticket=… actor=Name @ ip`), failed emails and wrong PINs, at `LOG_LEVEL`.
+
 ## Privacy and data
 
 - `/privacy` explains what is collected and why, who can see it, how long it is kept and how to ask for deletion. Set `ORGANIZER_NAME` and `PRIVACY_CONTACT` (and, if you have one, your real `PRIVACY_RETENTION` wording). The registration form requires a ticked consent box, and each registration stores when the person agreed and which version of the notice (`PRIVACY_VERSION` in `app.py`).
 - Staff can delete a single attendee from the Attendees page. To delete in bulk after the event, run `flask --app app purge --days 30` (dry run) and then add `--yes`. It removes the rows, QR images, saved emails and audit entries for everyone who registered more than that many days ago. If your privacy notice promises deletion, schedule this.
 - This is a plain description of what the software does, not legal advice. If you have attendees in the EU/UK or similar, have the notice reviewed for your situation.
 - `GET /healthz` returns `{"status":"ok"}` (or 503 if the database is unreachable) for uptime monitors and hosting health checks.
+
+## Dependencies
+
+`requirements-lock.txt` pins every package. CI installs from it and runs `pip-audit` against it on Python 3.12, and Dependabot proposes updates weekly. Python 3.9 stays on Pillow 11.3.0 and python-dotenv 1.2.1 because newer releases need Python 3.10; the published advisories against them concern decoding untrusted images and writing `.env` files, neither of which this app does. Use Python 3.10+ in production to get the patched versions.
 
 ## Licenses
 

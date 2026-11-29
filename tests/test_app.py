@@ -34,7 +34,7 @@ def staff(app):
 def login(client, pin="123456"):
     html = client.get("/login").get_data(as_text=True)
     token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
-    return client.post("/login", data={"pin": pin, "csrf_token": token})
+    return client.post("/login", data={"pin": pin, "name": "Test Staff", "csrf_token": token})
 
 
 def register(client, **over):
@@ -413,7 +413,7 @@ def test_trust_proxy_gives_each_visitor_their_own_limits(tmp_path, monkeypatch):
     def attempt(ip, pin):
         html = c.get("/login", environ_overrides=proxy, headers={"X-Forwarded-For": ip}).get_data(as_text=True)
         token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
-        return c.post("/login", data={"pin": pin, "csrf_token": token}, environ_overrides=proxy,
+        return c.post("/login", data={"pin": pin, "name": "Test Staff", "csrf_token": token}, environ_overrides=proxy,
                       headers={"X-Forwarded-For": ip}).status_code
 
     assert [attempt("198.51.100.1", "000000") for _ in range(2)] == [401, 401]
@@ -624,3 +624,166 @@ def test_scanner_page_offers_walkin_and_undo(staff):
 
 def test_walkin_form_submits_without_the_transmit_delay(staff):
     assert "data-instant" in staff.get("/walkin").get_data(as_text=True)
+
+
+# Round 6: people, edits, backups, search, hygiene --------------------------------------------
+def add_attendees(app, n, phone_fn=lambda i: f"+1 415 555 {i:04d}"):
+    con = sqlite3.connect(app.config["DB_PATH"])
+    for i in range(n):
+        con.execute(
+            "INSERT INTO attendees (ticket_id, full_name, email, organization, phone, created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (f"TKT-{i:012X}", f"Person {i:03d}", f"p{i}@example.com", "Org" if i % 2 else "Other", phone_fn(i),
+             f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}+00:00"))
+    con.commit(); con.close()
+
+
+def test_staff_must_give_their_name_and_it_is_recorded(app, client):
+    html = client.get("/login").get_data(as_text=True)
+    token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    no_name = client.post("/login", data={"pin": "123456", "name": " ", "csrf_token": token})
+    assert no_name.status_code == 422 and b"Enter your name" in no_name.data
+    c = app.test_client(); assert login(c).status_code == 302
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    c.post("/api/checkin", json={"code": code})
+    con = sqlite3.connect(app.config["DB_PATH"])
+    actor = con.execute("SELECT actor FROM audit WHERE action='checkin'").fetchone()[0]
+    assert actor.startswith("Test Staff @ ")
+
+
+def test_staff_sessions_expire(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "STAFF_SESSION_HOURS": 2})
+    c = app.test_client()
+    cookie = login(c).headers.getlist("Set-Cookie")
+    session_cookie = next(h for h in cookie if h.startswith("session="))
+    assert "Expires=" in session_cookie  # a real expiry, not a browser-session cookie
+    assert app.permanent_session_lifetime == timedelta(hours=2)
+
+
+def test_edit_requires_staff_and_csrf(app, client, staff):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    assert client.get(f"/admin/edit/{code}").status_code == 302
+    assert staff.post(f"/admin/edit/{code}", data={**FIELDS}).status_code == 400
+
+
+def edit(staff_client, code, **over):
+    html = staff_client.get(f"/admin/edit/{code}").get_data(as_text=True)
+    token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    return staff_client.post(f"/admin/edit/{code}", data={**FIELDS, **over, "csrf_token": token})
+
+
+def test_editing_fixes_details_and_audits_only_field_names(app, client, staff):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    r = edit(staff, code, organization="New Org", phone="+63 917 000 9999")
+    assert r.status_code == 302
+    row = rows(app)[0]
+    assert row["organization"] == "New Org" and row["phone"] == "+63 917 000 9999" and row["email"] == FIELDS["email"]
+    con = sqlite3.connect(app.config["DB_PATH"])
+    detail = con.execute("SELECT detail FROM audit WHERE action='edit'").fetchone()[0]
+    assert detail == "changed: organization, phone" and "New Org" not in detail
+
+
+def test_changing_the_email_sends_the_ticket_to_the_new_address(app, client, staff):
+    register(client, email="typo@exmaple.com")
+    code = rows(app)[0]["ticket_id"]
+    eml = app.config["DATA_DIR"] / "outbox" / f"{code}.eml"
+    eml.unlink()
+    edit(staff, code, email="right@example.com")
+    msg = email.message_from_bytes(eml.read_bytes(), policy=policy.default)
+    assert msg["To"] == "right@example.com" and rows(app)[0]["email_attempts"] == 1
+
+
+def test_editing_cannot_take_another_attendees_email_and_validates(app, client, staff):
+    register(client); register(client, email="other@example.com")
+    first = rows(app)[0]["ticket_id"]
+    clash = edit(staff, first, email="other@example.com")
+    assert clash.status_code == 422 and b"already uses this email" in clash.data
+    assert edit(staff, first, full_name="x").status_code == 422
+    assert staff.get("/admin/edit/TKT-NOPE").status_code == 404
+
+
+def test_backup_command_writes_a_usable_copy_and_prunes(app, client):
+    register(client)
+    runner = app.test_cli_runner()
+    app.config["BACKUP_KEEP"] = 2
+    for stamp in ("20200101-000000", "20200102-000000", "20200103-000000"):
+        (app.config["DATA_DIR"] / "backups").mkdir(exist_ok=True)
+        (app.config["DATA_DIR"] / "backups" / f"event-{stamp}.db").write_bytes(b"old")
+    out = runner.invoke(args=["backup"])
+    assert "Backup written to" in out.output
+    files = sorted((app.config["DATA_DIR"] / "backups").glob("event-*.db"))
+    assert len(files) == 2  # pruned to BACKUP_KEEP, newest kept
+    newest = files[-1]
+    assert oct(newest.stat().st_mode & 0o777) == "0o600"
+    con = sqlite3.connect(newest)
+    assert con.execute("SELECT email FROM attendees").fetchone()[0] == GOOD["email"]
+
+
+def test_rate_limiter_does_not_grow_without_bound(monkeypatch):
+    from app import RateLimiter
+    clock = {"t": 1000.0}
+    monkeypatch.setattr("app.time.monotonic", lambda: clock["t"])
+    rl = RateLimiter()
+    for i in range(2000):
+        rl.wait_seconds(("login", f"ip{i}"), 5, 900)  # just looking: must not store anything
+    assert rl.hits == {}
+    for i in range(RateLimiter.SWEEP_EVERY - 1):
+        rl.add(("login", f"ip{i}"), 900)
+    assert len(rl.hits) == RateLimiter.SWEEP_EVERY - 1
+    clock["t"] += 1000  # everything has expired
+    rl.add(("login", "late"), 900)  # the 500th add triggers a sweep
+    assert list(rl.hits) == [("login", "late")]
+
+
+def test_admin_paginates_and_searches_everyone(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "PAGE_SIZE": 50})
+    add_attendees(app, 120)
+    c = app.test_client(); login(c)
+    p1, p3 = c.get("/admin").get_data(as_text=True), c.get("/admin?page=3").get_data(as_text=True)
+    assert p1.count("data-code=") == 50 and p3.count("data-code=") == 20
+    assert "page 1 of 3" in p1 and 'rel="next"' in p1 and 'rel="prev"' not in p1
+    assert c.get("/admin?page=999").get_data(as_text=True).count("data-code=") == 20  # clamped
+    assert c.get("/admin?page=abc").get_data(as_text=True).count("data-code=") == 50
+    hit = c.get("/admin?q=Person 117").get_data(as_text=True)  # on page 3, found without paging
+    assert hit.count("data-code=") == 1 and "Person 117" in hit
+    assert c.get("/admin?q=%25").get_data(as_text=True).count("data-code=") == 0  # '%' is literal, not a wildcard
+    assert b"NO MATCHES" in c.get("/admin?q=zzzz").data
+
+
+def test_same_phone_on_two_registrations_is_flagged(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456"})
+    add_attendees(app, 3, phone_fn=lambda i: ["0917 123 4567", "+63 917 123 4567", "+63 918 000 0000"][i])
+    c = app.test_client(); login(c)
+    html = c.get("/admin").get_data(as_text=True)
+    assert html.count("Duplicate?") == 2  # the two with the same number, whatever the formatting
+
+
+def test_admin_warns_about_tickets_that_could_not_be_emailed(app, client, staff):
+    register(client)
+    con = sqlite3.connect(app.config["DB_PATH"])
+    con.execute("UPDATE attendees SET email_status='failed'"); con.commit(); con.close()
+    assert b"1 ticket could not be emailed" in staff.get("/admin").data
+
+
+def test_csp_blocks_injected_style_blocks(client):
+    csp = client.get("/").headers["Content-Security-Policy"]
+    assert "style-src 'self';" in csp and "style-src-attr 'unsafe-inline'" in csp
+    assert "style-src 'self' 'unsafe-inline'" not in csp
+
+
+def test_ticket_page_has_a_print_button(app, client):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    assert 'id="print-btn"' in client.get(f"/ticket/{code}").get_data(as_text=True)
+
+
+def test_actions_are_written_to_the_log(app, client, staff, caplog):
+    import logging
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    with caplog.at_level(logging.INFO, logger="events"):
+        staff.post("/api/checkin", json={"code": code})
+    assert any("audit action=checkin" in r.getMessage() and code in r.getMessage() for r in caplog.records)

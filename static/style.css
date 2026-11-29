@@ -303,3 +303,26 @@ h1 { margin: 0; font: 650 clamp(2.4rem, 5.6vw, 4.4rem)/1.02 var(--sans); letter-
 .row-actions { display: grid; grid-template-columns: repeat(3, 92px); gap: 8px; align-items: start; }
 .row-actions .key { width: 100%; padding: 0 6px; margin-bottom: 5px; z-index: 3; }
 .crt > table { position: static; z-index: auto; }
+
+/* attendee actions: two columns so four keys stay aligned */
+.row-actions { grid-template-columns: repeat(2, 92px); }
+.pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 18px 2px 0; }
+.pager-keys { display: flex; gap: 10px; flex-wrap: wrap; }
+.pager-keys .key { margin-bottom: 5px; }
+.toolbar .bezel { margin: 0; }
+input[type=search]::-webkit-search-cancel-button { display: none; }
+
+/* Printing a ticket: just the ticket, black on white, no chrome. */
+@media print {
+  body { background: #fff !important; }
+  body::before, .nav, .site-foot, .skip, .controls, .hero p, .eyebrow, .roll, .screw, .grille, .led, .vu, .status { display: none !important; }
+  .hero { padding: 0 0 12px !important; }
+  .dev-wrap, .ticket-dev { max-width: 380px !important; margin: 0 auto !important; }
+  .device { background: #fff !important; box-shadow: none !important; border: 2px solid #000; color: #000; }
+  .bezel { background: #fff !important; box-shadow: none !important; padding: 0 !important; }
+  .crt { background: #fff !important; color: #000 !important; text-shadow: none !important; box-shadow: none !important; border: 1px solid #000; }
+  .crt::before, .crt::after { display: none !important; }
+  .plate { box-shadow: none !important; border: 1px solid #000; }
+  .perf { border-top-color: #000; } .perf::before, .perf::after { display: none; }
+  a { color: #000; text-decoration: none; }
+}

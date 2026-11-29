@@ -242,5 +242,9 @@
     select(start);
   }
 
+  // Print button on the ticket page (inline handlers are blocked by the CSP).
+  const printBtn = $('#print-btn');
+  if (printBtn) printBtn.addEventListener('click', () => window.print());
+
   window.Device = { play, bump, setStatus };
 })();

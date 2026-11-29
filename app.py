@@ -70,27 +70,44 @@ PHONE_RE = re.compile(r"^\+?[0-9][0-9 ()\-.]{5,19}$")
 
 class RateLimiter:
     """Tiny in-memory sliding-window limiter, per process. Good enough for one server;
-    use a shared store (or the reverse proxy) if you run several workers."""
+    use a shared store (or the reverse proxy) if you run several workers.
+    Looking a key up never stores anything, and expired keys are swept out regularly, so memory
+    stays proportional to recent activity rather than to every visitor ever seen."""
+
+    SWEEP_EVERY = 500
 
     def __init__(self):
         self.hits: dict[tuple, list[float]] = {}
+        self.windows: dict[tuple, float] = {}
+        self._adds = 0
 
-    def _window(self, key, window):
+    def _live(self, key, window):
         t = time.monotonic()
-        q = [x for x in self.hits.get(key, []) if t - x < window]
-        self.hits[key] = q
-        return q, t
+        return [x for x in self.hits.get(key, []) if t - x < window], t
 
     def wait_seconds(self, key, limit, window) -> float:
-        q, t = self._window(key, window)
+        q, t = self._live(key, window)
         return window - (t - q[0]) if len(q) >= limit else 0
 
     def add(self, key, window):
-        q, t = self._window(key, window)
+        q, t = self._live(key, window)
         q.append(t)
+        self.hits[key] = q
+        self.windows[key] = window
+        self._adds += 1
+        if self._adds % self.SWEEP_EVERY == 0:
+            self.sweep()
 
     def clear(self, key):
         self.hits.pop(key, None)
+        self.windows.pop(key, None)
+
+    def sweep(self):
+        t = time.monotonic()
+        for key in list(self.hits):
+            window = self.windows.get(key, 0)
+            if not any(t - x < window for x in self.hits[key]):
+                self.clear(key)
 
 
 # Values that look like plain phone numbers cannot contain a formula, so they are exported as-is.
@@ -146,6 +163,11 @@ def create_app(overrides: dict | None = None) -> Flask:
         PRIVACY_RETENTION=os.getenv(
             "PRIVACY_RETENTION", "We keep your details only as long as needed to run the event, then delete them."),
         PRIVACY_VERSION=PRIVACY_VERSION,
+        STAFF_SESSION_HOURS=float(os.getenv("STAFF_SESSION_HOURS", "12")),  # staff must sign in again after this
+        PAGE_SIZE=int(os.getenv("PAGE_SIZE", "50")),
+        BACKUP_EVERY_HOURS=float(os.getenv("BACKUP_EVERY_HOURS", "24")),    # 0 disables automatic backups
+        BACKUP_KEEP=int(os.getenv("BACKUP_KEEP", "14")),
+        LOG_LEVEL=os.getenv("LOG_LEVEL", "INFO"),
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_HTTPONLY=True,
         SEND_FILE_MAX_AGE_DEFAULT=31536000,  # static URLs are versioned (see asset())
@@ -161,6 +183,11 @@ def create_app(overrides: dict | None = None) -> Flask:
             log.warning("PUBLIC_URL is https but TRUST_PROXY is not set. If this app runs behind a reverse "
                         "proxy, every visitor will look like the same IP to the rate limits. Set TRUST_PROXY=1.")
     limiter = RateLimiter()
+    app.limiter = limiter
+    app.permanent_session_lifetime = timedelta(hours=app.config["STAFF_SESSION_HOURS"])
+    if not logging.getLogger().handlers:  # plain, greppable log lines when run directly or under gunicorn
+        logging.basicConfig(level=app.config["LOG_LEVEL"].upper(),
+                            format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Short wordmark engraved on the device: first word of the event name.
     app.config.setdefault("BRAND", (app.config["EVENT_NAME"].split() or ["EVENT"])[0].upper()[:12])
     event_file = Path(os.getenv("EVENT_FILE", Path(__file__).parent / "event.json"))
@@ -229,7 +256,7 @@ def create_app(overrides: dict | None = None) -> Flask:
         h.setdefault("X-Frame-Options", "DENY")
         h.setdefault("Referrer-Policy", "same-origin")
         h.setdefault("Content-Security-Policy",
-                     "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                     "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-attr 'unsafe-inline'; "
                      "script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
         if request.path.startswith(("/admin", "/api", "/checkin", "/healthz")):
             h["Cache-Control"] = "no-store"
@@ -267,7 +294,11 @@ def create_app(overrides: dict | None = None) -> Flask:
     app.jinja_env.globals.update(csrf_token=csrf_token, asset=asset)
 
     def audit(action: str, ticket_id: str | None = None, detail: str = "", staff: bool = True):
-        actor = (request.remote_addr or "?") if staff else "attendee"
+        if staff:
+            actor = f"{session.get('staff_name', 'staff')} @ {request.remote_addr or '?'}"
+        else:
+            actor = "attendee"
+        log.info("audit action=%s ticket=%s actor=%s %s", action, ticket_id or "-", actor, detail)
         with db() as con:
             con.execute("INSERT INTO audit (at, action, ticket_id, actor, detail) VALUES (?,?,?,?,?)",
                         (now(), action, ticket_id, actor, detail))
@@ -567,6 +598,40 @@ def create_app(overrides: dict | None = None) -> Flask:
             done = db().execute("SELECT * FROM attendees WHERE ticket_id=?", (request.args["done"],)).fetchone()
         return render_template("walkin.html", form=form, errors=errors, done=done)
 
+    @app.route("/admin/edit/<ticket_id>", methods=["GET", "POST"])
+    @staff_required
+    def edit_attendee(ticket_id):
+        """Fix a typo in someone's details. If the email changed, the ticket is sent to the new address."""
+        a = db().execute("SELECT * FROM attendees WHERE ticket_id=?", (ticket_id,)).fetchone()
+        if not a:
+            abort(404)
+        errors: dict[str, str] = {}
+        form = {k: a[k] for k in FORM_FIELDS}
+        if request.method == "POST":
+            check_csrf()
+            form = read_form()
+            form["consent"] = "on"  # consent was recorded when they registered; not asked again here
+            errors = validate_form(form, "")
+            if not errors:
+                changed = [k for k in FORM_FIELDS if form[k] != a[k]]
+                try:
+                    with db() as con:
+                        con.execute(
+                            "UPDATE attendees SET full_name=?, email=?, organization=?, phone=? WHERE id=?",
+                            (form["full_name"], form["email"], form["organization"], form["phone"], a["id"]))
+                except sqlite3.IntegrityError:
+                    errors["email"] = "Another attendee already uses this email."
+                else:
+                    if changed:
+                        audit("edit", ticket_id, "changed: " + ", ".join(changed))
+                    if "email" in changed:
+                        with db() as con:
+                            con.execute("UPDATE attendees SET email_attempts=0 WHERE id=?", (a["id"],))
+                        fresh = db().execute("SELECT * FROM attendees WHERE id=?", (a["id"],)).fetchone()
+                        send_ticket_email(fresh)
+                    return redirect(url_for("admin", q=ticket_id))
+        return render_template("edit.html", a=a, form=form, errors=errors), (422 if errors else 200)
+
     @app.route("/resend", methods=["GET", "POST"])
     def resend_public():
         """Lets an attendee get their ticket emailed again. The answer never reveals whether the
@@ -625,6 +690,10 @@ def create_app(overrides: dict | None = None) -> Flask:
         if request.method == "POST":
             check_csrf()
             ip = request.remote_addr or "?"
+            name = " ".join((request.form.get("name") or "").split())[:40]
+            if len(name) < 2:
+                return render_template("login.html", error="Enter your name so actions can be traced to you.",
+                                       name=name), 422
             known = is_known_staff_device()
             key = ("login-known", ip) if known else ("login", ip)
             limit = app.config["LOGIN_LIMIT"] * (4 if known else 1)
@@ -635,14 +704,18 @@ def create_app(overrides: dict | None = None) -> Flask:
                 limiter.clear(key)
                 session.clear()  # fresh session on privilege change
                 session["staff"] = True
+                session["staff_name"] = name
+                session.permanent = True  # expires after STAFF_SESSION_HOURS
                 nxt = request.args.get("next", "")
                 resp = redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("checkin"))
                 resp.set_cookie("staff_device", device_cookie.dumps("ok"), max_age=DEVICE_TTL, httponly=True,
                                 samesite="Lax", secure=bool(app.config.get("SESSION_COOKIE_SECURE")))
                 return resp
             limiter.add(key, 900)
+            log.warning("wrong staff PIN from %s (name given: %s)", ip, name)
             error = "Incorrect PIN."
-        return render_template("login.html", error=error), (401 if error else 200)
+        return render_template("login.html", error=error, name=name if request.method == "POST" else ""), \
+            (401 if error else 200)
 
     @app.post("/logout")
     def logout():
@@ -655,14 +728,42 @@ def create_app(overrides: dict | None = None) -> Flask:
     def checkin():
         return render_template("checkin.html", stats=stats())
 
+    def phone_key(phone: str) -> str:
+        digits = re.sub(r"\D", "", phone)
+        return digits[-9:]  # ignores country code and leading zeros: 0917... == +63 917...
+
     @app.get("/admin")
     @staff_required
     def admin():
-        rows = db().execute("SELECT * FROM attendees ORDER BY created_at DESC, id DESC").fetchall()
-        activity = db().execute("SELECT * FROM audit ORDER BY id DESC LIMIT 10").fetchall()
+        con = db()
+        q = (request.args.get("q") or "").strip()[:80]
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where = ("WHERE full_name LIKE ?1 ESCAPE '\\' OR email LIKE ?1 ESCAPE '\\' OR organization LIKE ?1 ESCAPE '\\'"
+                 " OR ticket_id LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\'") if q else ""
+        args = (like,) if q else ()
+        matched = con.execute(f"SELECT COUNT(*) FROM attendees {where}", args).fetchone()[0]
+        size = max(1, app.config["PAGE_SIZE"])
+        pages = max(1, ceil(matched / size))
+        try:
+            page = min(max(1, int(request.args.get("page", 1))), pages)
+        except ValueError:
+            page = 1
+        rows = con.execute(
+            f"SELECT * FROM attendees {where} ORDER BY created_at DESC, id DESC LIMIT {size} OFFSET {(page - 1) * size}",
+            args).fetchall()
+        # Same phone number on more than one registration: probably the same person registering twice.
+        seen: dict[str, int] = {}
+        for r in con.execute("SELECT phone FROM attendees"):
+            k = phone_key(r["phone"])
+            if k:
+                seen[k] = seen.get(k, 0) + 1
+        duplicates = {r["ticket_id"] for r in rows if seen.get(phone_key(r["phone"]), 0) > 1}
+        activity = con.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 10").fetchall()
+        failed = con.execute("SELECT COUNT(*) FROM attendees WHERE email_status='failed'").fetchone()[0]
         return render_template("admin.html", rows=rows, stats=stats(), activity=activity,
                                capacity=app.config["CAPACITY"], proxy_warning=app.config.get("PROXY_WARN"),
-                               privacy_warning=not app.config["PRIVACY_CONTACT"])
+                               privacy_warning=not app.config["PRIVACY_CONTACT"], q=q, page=page, pages=pages,
+                               matched=matched, duplicates=duplicates, failed_emails=failed)
 
     @app.get("/admin/export.csv")
     @staff_required
@@ -751,6 +852,44 @@ def create_app(overrides: dict | None = None) -> Flask:
             p.unlink(missing_ok=True)
         audit("delete", code)
         return jsonify(status="ok", message="Attendee deleted", **stats())
+
+    def make_backup() -> Path:
+        """Consistent copy of the database (safe while the app is running) into data/backups/."""
+        bdir = data_dir / "backups"
+        bdir.mkdir(exist_ok=True)
+        dest = bdir / f"event-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.db"
+        src, dst = connect(), sqlite3.connect(dest)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        dest.chmod(0o600)  # it holds personal data
+        for old in sorted(bdir.glob("event-*.db"))[:-max(1, app.config["BACKUP_KEEP"])]:
+            old.unlink()
+        return dest
+
+    app.make_backup = make_backup
+
+    @app.cli.command("backup")
+    def backup_command():
+        """Copy the database to data/backups/ and prune old copies (keeps BACKUP_KEEP)."""
+        click.echo(f"Backup written to {make_backup()}")
+
+    def backup_loop():
+        time.sleep(60)
+        every = app.config["BACKUP_EVERY_HOURS"] * 3600
+        while True:
+            try:
+                newest = max((p.stat().st_mtime for p in (data_dir / "backups").glob("event-*.db")), default=0)
+                if time.time() - newest >= every:  # restarts and extra workers don't pile up copies
+                    log.info("automatic backup: %s", make_backup())
+            except Exception:
+                log.exception("Automatic backup failed")
+            time.sleep(3600)
+
+    if app.config["BACKUP_EVERY_HOURS"] > 0 and not app.config.get("TESTING") and app.config.get("AUTO_BACKUP", True):
+        threading.Thread(target=backup_loop, daemon=True).start()
 
     @app.cli.command("purge")
     @click.option("--days", type=int, required=True,

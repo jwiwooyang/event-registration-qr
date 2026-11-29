@@ -5,7 +5,7 @@ Design language for the event registration app (Prompt, Booking, Event view, Tic
 1. **Retro AI Chat component**: an 80s piece of hardware. Cream plastic chassis, amber CRT screen, chunky keys that press down, a rotary knob, engraved labels, a VU meter, and a modem chirp.
 2. **Chrome coin icons** ([`inspiration/chrome-coins.webp`](inspiration/chrome-coins.webp)): saturated, flat, glyph-on-colour discs set in thick polished chrome rims, standing in slots on brushed-metal pillars. One coin is lifted and lit as the "selected" item.
 
-> **Status:** implemented as a CSS port (Path A in section 9). This supersedes the earlier Apple-style direction. Not yet built: the rotary knob (no ticket types exist yet) and a public ticket-lookup/resend.
+> **Status:** implemented as a CSS port (Path A in section 9). This supersedes the earlier Apple-style direction. Not built: the rotary knob (the app has no ticket types for it to choose between). Section 11 lists what changed after real-device testing.
 > **Assumption:** the four pasted references were identical (the Retro AI Chat component), so I mapped the labels *prompt / booking / event view / ticket* to the four screens below. Say so if you meant something else.
 
 ---
@@ -58,7 +58,7 @@ Success = phosphor green `#5BD46A`, duplicate = amber `#FFB23E`, error = `#FF5A4
 | **Headline** | System sans, weight 650, line-height 1.02, tracking −0.035em, `clamp(2.4rem, 5.6vw, 4.4rem)` (mobile `clamp(2rem, 9vw, 2.6rem)`), max width 15ch, `text-wrap: balance` |
 | **Sub-headline** | Sans 17px / 1.55, 62% of current colour, max 46ch |
 | **Eyebrow pill** | Mono 600 11px, uppercase, tracking 0.16em, pulsing accent dot |
-| **Engraved label** | Mono 700 **9px**, uppercase, tracking 0.18em, with a 1px light "emboss" shadow |
+| **Engraved label** | Mono 700 **10px**, uppercase, tracking 0.18em, with a 1px light "emboss" shadow |
 | **Screen text** | Mono 500 18px / 1.5 (mobile 16px), phosphor colour, 3-layer glow `0 0 1px / 8px / 18px` |
 | **Screen header line** | Mono 500 11px, tracking 0.12em, 55% opacity, e.g. `EVENT · REGISTRATION · READY.` |
 | **Key caption** | Sans 800 13px, tracking 0.08em, uppercase for primary; sans 600 13px for secondary |
@@ -78,10 +78,10 @@ Stacks: `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica,
 
 ### 5.1 Key (button)
 Raised cap with a 4px darker skirt and a 5px black hairline. **Pressed:** `translateY(3px)` and the skirt collapses to 1px in 70ms. Disabled: no travel, 82% opacity.
-- *Primary key:* accent colour, 42px tall, 22px side padding. Caption + `corner-down-left` glyph.
+- *Primary key:* accent colour, 44px tall, 24px side padding. Caption + `corner-down-left` glyph.
 - *Secondary key:* tinted body colour.
 - *Suggestion key:* 36px, radius 8, with a small `F1…F6` badge; click types its text onto the screen.
-- **Hit target:** the component ships 42px keys. Raise to **44px** minimum for touch.
+- **Hit target:** every key, including the small ones, is at least **44px** tall.
 
 ### 5.2 Screen (input and output)
 Phosphor text on glass with block caret. While empty and unfocused it **types example prompts** and deletes them. Header line shows live state (see 5.4). Click anywhere on the glass to focus.
@@ -159,7 +159,7 @@ A **plastic hardware tag**, taller than wide, in the same chassis materials.
 
 ## 8. Accessibility
 
-- **Text contrast:** screen text (`#FFB23E` on `#17120B`) is ~10:1. Engraved labels at the component default (52% ink) are only ~3:1 on cream; **use 72%+ for any label that is needed to complete a task** and reserve 52% for decoration.
+- **Text contrast:** screen text (`#FFB23E` on `#17120B`) is ~10:1. Engraved labels use 80% ink (`--label`) and the dimmer variant 70% (`--label-dim`), both above 4.5:1 on cream; placeholder text on the CRT is 70% phosphor.
 - All controls are real `<button>`/`<input>` elements or have a role and keyboard handler; focus ring is a 2px accent outline with 3px offset.
 - Colour is never the only signal; status is always text + glyph.
 - Respect `prefers-reduced-motion` (section 5.8) and provide a **sound toggle** that persists.
@@ -186,3 +186,28 @@ Suggested build order: tokens → chassis/key/screen primitives → Booking → 
 3. Real **ticket types** (for the knob), or one type only?
 4. Is the **Prompt** screen a real entry point, or should `/` go straight to Booking?
 5. Light-only, or also a dark chassis variant (`#2A2824` body, same screen)?
+
+## 11. Changes since the first draft
+
+Found by building it and testing on real iOS Safari, a 320px viewport and with keyboard-only navigation.
+
+**New screens and components**
+- **Walk-in** (`/walkin`) registers and checks in at the door. Same CRT form, no transmit animation, ends on a success CRT with a scannable QR.
+- **Edit attendee** (`/admin/edit/<id>`) for fixing typos; changing the email sends the ticket to the new address.
+- **Privacy notice** (`/privacy`), a plain document card (`.doc`) rather than a device, plus a **consent checkbox** drawn on the CRT (22px phosphor square, glowing, keyboard focus ring).
+- **Resend my ticket** (`/resend`), a narrow device with one email line.
+- **Staff sign-in** asks for a name and a PIN; the name appears in the activity list.
+- **Undo last check-in** key on the scanner, **search and pagination** on the attendee list, **Duplicate?** tag when two registrations share a phone number, and a notice strip (`.notice`) for setup problems and failed emails.
+- **Print ticket**: `@media print` strips the chassis and screen effects so the ticket prints black on white.
+
+**Behaviour changes**
+- On phones the keyboard's Enter key moves to the next line (`enterkeyhint="next"`, `"go"` on the last) instead of submitting half a form; after a failed submit focus jumps to the first error.
+- The status strip is `aria-hidden`; a separate polite live region (`#announce`) speaks only meaningful events, so screen readers are not flooded by `INPUT 3/4`.
+- Focus is shown with an orange ring around the whole bezel plus a highlighted line.
+- A skip link is the first tab stop.
+
+**Layout rules learned**
+- Compact layout is driven by the **device wrapper's** width (a container query), so narrow devices (login, resend, ticket) get it too. At 380px and below the stat tiles stack as rows.
+- On screens up to 480px the nav drops the event name (the page shows it) so the links never clip.
+- Table cells must stay real table cells: action keys live in a grid *inside* the cell, in two equal columns so every row lines up, and sit above the scanlines.
+- Browsers without `color-mix()` fall back to flat colours via `@supports`.

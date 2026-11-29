@@ -4,16 +4,20 @@
 {% block sound %}off{% endblock %}
 {% block body %}
 <main class="wrap">
-  <header class="hero"><div class="eyebrow">Staff access</div><h1 style="font-size:clamp(2.2rem,5vw,3.2rem)">Enter PIN</h1></header>
+  <header class="hero"><div class="eyebrow">Staff access</div><h1 style="font-size:clamp(2.2rem,5vw,3.2rem)">Staff sign in</h1></header>
   <div class="enter d2" style="margin-top:36px">
   {% call device(status='LOCKED', narrow=true) %}
     <form method="post" autocomplete="off">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="bezel"><div class="crt">
         <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · STAFF · LOCKED.</div>
+        <label class="line" for="name">
+          <span class="gt" aria-hidden="true">&gt;</span><span class="k">Name</span>
+          <input id="name" name="name" type="text" value="{{ name or '' }}" autocomplete="name" enterkeyhint="next" placeholder="Who is signing in?" maxlength="40" required autofocus>
+        </label>
         <label class="line {{ 'bad' if error }}" for="pin">
           <span class="gt" aria-hidden="true">&gt;</span><span class="k">PIN</span>
-          <input id="pin" name="pin" type="password" inputmode="numeric" autofocus required {% if error %}aria-invalid="true" aria-describedby="pin-err"{% endif %}>
+          <input id="pin" name="pin" type="password" inputmode="numeric" enterkeyhint="go" required {% if error %}aria-invalid="true" aria-describedby="pin-err"{% endif %}>
         </label>
         {% if error %}<div class="crt-err" id="pin-err" role="alert">! {{ error }}</div>{% endif %}
         <div class="roll" aria-hidden="true"></div>

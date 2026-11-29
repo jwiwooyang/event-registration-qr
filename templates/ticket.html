@@ -30,7 +30,8 @@
       <span style="font-size:14px;color:var(--label)">{{ config.EVENT_LOCATION }}</span>
     </div>
     <div class="controls" style="justify-content:center;margin-top:18px">
-      <a class="key primary" href="{{ url_for('ticket_qr', ticket_id=a.ticket_id) }}" download="ticket-{{ a.ticket_id }}.png">Save QR {{ icon('download') }}</a>
+      <a class="key" href="{{ url_for('ticket_qr', ticket_id=a.ticket_id) }}" download="ticket-{{ a.ticket_id }}.png">Save QR {{ icon('download') }}</a>
+      <button class="key primary" type="button" id="print-btn">Print ticket</button>
     </div>
   {% endcall %}
   </div>

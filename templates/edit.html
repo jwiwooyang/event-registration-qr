@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_ui.html" import device, icon, line with context %}
+{% block title %}Edit attendee · {{ config.EVENT_NAME }}{% endblock %}
+{% block sound %}off{% endblock %}
+{% block body %}
+<main class="wrap">
+  <h1 class="page-title">Edit attendee</h1>
+  <div style="margin-top:32px;max-width:640px;margin-inline:auto">
+  {% call device(status=a.ticket_id[-6:]) %}
+    <form id="reg" data-instant method="post" action="{{ url_for('edit_attendee', ticket_id=a.ticket_id) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="bezel"><div class="crt">
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · EDIT · {{ a.ticket_id }}</div>
+        {{ line('full_name', 'Name', 'text', 'off', 'Full name') }}
+        {{ line('email', 'Email', 'email', 'off', 'Ticket is emailed here') }}
+        {{ line('organization', 'Organization', 'text', 'off', 'Company, school or group') }}
+        {{ line('phone', 'Phone', 'tel', 'off', 'Mobile number', 'go') }}
+        {% if errors.get('_form') %}<div class="crt-err" role="alert" style="margin-top:8px">! {{ errors['_form'] }}</div>{% endif %}
+        <div class="roll" aria-hidden="true"></div>
+      </div></div>
+      <div class="controls">
+        <a class="key" href="{{ url_for('admin') }}">Cancel</a>
+        <div class="send">
+          <span class="engraved dim">Changing the email sends the ticket there</span>
+          <button class="key primary" type="submit">Save {{ icon('enter') }}</button>
+        </div>
+      </div>
+    </form>
+  {% endcall %}
+  </div>
+</main>
+{% endblock %}
