@@ -8,6 +8,7 @@
   <div class="enter d2" style="margin-top:36px">
   {% call device(status='LOCKED', narrow=true) %}
     <form method="post" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="bezel"><div class="crt">
         <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · STAFF · LOCKED.</div>
         <label class="line {{ 'bad' if error }}" for="pin">

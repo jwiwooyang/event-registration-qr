@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Privacy notice · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <header class="hero" style="padding-bottom:0">
+    <h1 style="font-size:clamp(2.2rem,5vw,3.2rem);max-width:none">Privacy notice</h1>
+  </header>
+  <article class="doc" style="margin-top:32px">
+    <h2>Who is responsible</h2>
+    <p>{{ config.ORGANIZER_NAME or 'The organizers' }} run this registration site for {{ config.EVENT_NAME }}.</p>
+
+    <h2>What we collect</h2>
+    <ul>
+      <li>The details you type in: your full name, email address, organization and phone number.</li>
+      <li>When you registered, when you agreed to this notice, and which version of it you agreed to.</li>
+      <li>Whether your ticket email was delivered, and the time you were checked in at the event.</li>
+    </ul>
+
+    <h2>Why</h2>
+    <p>To register you, email you your ticket, and check you in at the entrance. We do not use your details for anything else on this site.</p>
+
+    <h2>Who can see it</h2>
+    <ul>
+      <li>Event staff who have the staff PIN.</li>
+      <li>Your ticket is sent by email{% if config.SMTP_HOST %} through {{ config.SMTP_HOST }}{% endif %}, so that service handles your email address and name while delivering it.</li>
+      <li>Anyone who has the link to your ticket page or your QR code can see your name, organization and email address there, so please keep them to yourself.</li>
+    </ul>
+
+    <h2>Cookies and tracking</h2>
+    <p>No analytics, advertising or tracking. Staff sign-in uses a cookie. On your device we remember only whether you turned sound on or off.</p>
+
+    <h2>How long we keep it</h2>
+    <p>{{ config.PRIVACY_RETENTION }}</p>
+
+    <h2>Your choices</h2>
+    <p>You can ask to see, correct or delete your details at any time{% if config.PRIVACY_CONTACT %} by emailing <a href="mailto:{{ config.PRIVACY_CONTACT }}">{{ config.PRIVACY_CONTACT }}</a>{% else %} by contacting the event organizers{% endif %}. Deleting your registration cancels your ticket.</p>
+
+    <p class="meta">Version {{ config.PRIVACY_VERSION }}</p>
+  </article>
+  <p class="hint"><a href="{{ url_for('register') }}">Back to registration</a></p>
+</main>
+{% endblock %}

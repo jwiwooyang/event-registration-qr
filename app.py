@@ -4,6 +4,7 @@ Flow:  register form -> SQLite row -> unique QR PNG -> confirmation email -> sta
 """
 from __future__ import annotations
 
+import click
 import csv
 import io
 import json
@@ -13,7 +14,10 @@ import re
 import secrets
 import smtplib
 import sqlite3
-from datetime import datetime, timezone
+import threading
+import time
+from math import ceil
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import make_msgid
 from functools import wraps
@@ -24,9 +28,14 @@ from dotenv import load_dotenv
 from flask import (Flask, Response, abort, g, jsonify, redirect, render_template,
                    request, send_file, session, url_for)
 from qrcode.constants import ERROR_CORRECT_M
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 load_dotenv()
 log = logging.getLogger("events")
+
+# Bump when the privacy notice text changes materially; it is stored with each person's consent.
+PRIVACY_VERSION = "2026-11-29"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS attendees (
@@ -42,12 +51,76 @@ CREATE TABLE IF NOT EXISTS attendees (
 );
 """
 
+# Applied in order on startup; the position in this list (+2) is stored in PRAGMA user_version.
+MIGRATIONS = [
+    """CREATE TABLE IF NOT EXISTS audit (
+           id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL,
+           ticket_id TEXT, actor TEXT, detail TEXT);""",
+    # version 3: remember delivery attempts so failed or stuck emails can be retried
+    """ALTER TABLE attendees ADD COLUMN email_attempts INTEGER NOT NULL DEFAULT 0;
+       ALTER TABLE attendees ADD COLUMN email_attempt_at TEXT;""",
+    # version 4: record when and to which privacy notice version each person agreed
+    """ALTER TABLE attendees ADD COLUMN consent_at TEXT;
+       ALTER TABLE attendees ADD COLUMN consent_version TEXT;""",
+]
+
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 PHONE_RE = re.compile(r"^\+?[0-9][0-9 ()\-.]{5,19}$")
 
 
+class RateLimiter:
+    """Tiny in-memory sliding-window limiter, per process. Good enough for one server;
+    use a shared store (or the reverse proxy) if you run several workers."""
+
+    def __init__(self):
+        self.hits: dict[tuple, list[float]] = {}
+
+    def _window(self, key, window):
+        t = time.monotonic()
+        q = [x for x in self.hits.get(key, []) if t - x < window]
+        self.hits[key] = q
+        return q, t
+
+    def wait_seconds(self, key, limit, window) -> float:
+        q, t = self._window(key, window)
+        return window - (t - q[0]) if len(q) >= limit else 0
+
+    def add(self, key, window):
+        q, t = self._window(key, window)
+        q.append(t)
+
+    def clear(self, key):
+        self.hits.pop(key, None)
+
+
+# Values that look like plain phone numbers cannot contain a formula, so they are exported as-is.
+SAFE_NUMBER_RE = re.compile(r"^[+-]?[0-9][0-9 ()\-.]*$")
+
+
+def csv_safe(v):
+    """Neutralise spreadsheet formulas (=, @, or +/- followed by anything but a number)."""
+    if isinstance(v, str) and v[:1] in "=+-@\t\r" and v[:1] and not SAFE_NUMBER_RE.match(v):
+        return "'" + v
+    return v
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def clean_ts(raw) -> str:
+    """Scan time reported by a device that was offline: accept it if it is recent and not in the future."""
+    try:
+        t = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        t = t.astimezone(timezone.utc)
+    except ValueError:
+        return now()
+    n = datetime.now(timezone.utc)
+    if t > n or n - t > timedelta(days=3):
+        return now()
+    return t.isoformat(timespec="seconds")
 
 
 def create_app(overrides: dict | None = None) -> Flask:
@@ -64,11 +137,30 @@ def create_app(overrides: dict | None = None) -> Flask:
         SMTP_USER=os.getenv("SMTP_USER", ""),
         SMTP_PASSWORD=os.getenv("SMTP_PASSWORD", ""),
         MAIL_FROM=os.getenv("MAIL_FROM", ""),
+        PUBLIC_URL=os.getenv("PUBLIC_URL", ""),
+        LOGIN_LIMIT=int(os.getenv("LOGIN_LIMIT", "5")),          # wrong PINs per 15 min per IP
+        REGISTER_LIMIT=int(os.getenv("REGISTER_LIMIT", "20")),   # registrations per hour per IP
+        CAPACITY=int(os.getenv("CAPACITY", "0")),                # 0 = unlimited
+        ORGANIZER_NAME=os.getenv("ORGANIZER_NAME", ""),
+        PRIVACY_CONTACT=os.getenv("PRIVACY_CONTACT", ""),        # where people send access/deletion requests
+        PRIVACY_RETENTION=os.getenv(
+            "PRIVACY_RETENTION", "We keep your details only as long as needed to run the event, then delete them."),
+        PRIVACY_VERSION=PRIVACY_VERSION,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_HTTPONLY=True,
+        SEND_FILE_MAX_AGE_DEFAULT=31536000,  # static URLs are versioned (see asset())
     )
     if overrides:
         app.config.update(overrides)
+    trust_proxy = os.getenv("TRUST_PROXY") == "1"
+    if trust_proxy:  # behind nginx/Caddy/Render etc.: honour X-Forwarded-* headers
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    if app.config["PUBLIC_URL"].startswith("https://"):
+        app.config["SESSION_COOKIE_SECURE"] = True
+        if not trust_proxy:
+            log.warning("PUBLIC_URL is https but TRUST_PROXY is not set. If this app runs behind a reverse "
+                        "proxy, every visitor will look like the same IP to the rate limits. Set TRUST_PROXY=1.")
+    limiter = RateLimiter()
     # Short wordmark engraved on the device: first word of the event name.
     app.config.setdefault("BRAND", (app.config["EVENT_NAME"].split() or ["EVENT"])[0].upper()[:12])
     event_file = Path(os.getenv("EVENT_FILE", Path(__file__).parent / "event.json"))
@@ -85,18 +177,38 @@ def create_app(overrides: dict | None = None) -> Flask:
         key_file.chmod(0o600)
     app.secret_key = os.getenv("SECRET_KEY") or key_file.read_text()
 
-    # Staff PIN: use the configured one, or generate one and print it once at startup.
+    # Staff PIN: use the configured one, otherwise generate one once and keep it in data/staff_pin
+    # so every worker process and every restart agrees on it.
     if not app.config["STAFF_PIN"]:
-        app.config["STAFF_PIN"] = f"{secrets.randbelow(10**6):06d}"
-        print(f"\n  Staff PIN (set STAFF_PIN in .env to fix it): {app.config['STAFF_PIN']}\n")
+        pin_file = data_dir / "staff_pin"
+        try:
+            fd = os.open(pin_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(f"{secrets.randbelow(10**6):06d}")
+            print(f"\n  Generated a staff PIN, saved in {pin_file}. Set STAFF_PIN in .env to choose your own.\n")
+        except FileExistsError:
+            pass
+        for _ in range(50):  # another worker may still be writing it
+            pin = pin_file.read_text().strip()
+            if pin:
+                break
+            time.sleep(0.05)
+        app.config["STAFF_PIN"] = pin
 
     def connect() -> sqlite3.Connection:
         con = sqlite3.connect(app.config["DB_PATH"])
         con.row_factory = sqlite3.Row
         return con
 
-    with connect() as con:
-        con.executescript(SCHEMA)
+    con = connect()
+    con.executescript(SCHEMA)
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    for n, sql in enumerate(MIGRATIONS, start=2):
+        if version < n:
+            con.executescript(sql)
+    con.execute(f"PRAGMA user_version = {len(MIGRATIONS) + 1}")
+    con.commit()
+    con.close()
 
     def db() -> sqlite3.Connection:
         if "db" not in g:
@@ -108,6 +220,57 @@ def create_app(overrides: dict | None = None) -> Flask:
         con = g.pop("db", None)
         if con is not None:
             con.close()
+
+    # ------------------------------------------------- security: headers, CSRF, assets
+    @app.after_request
+    def security_headers(resp):
+        h = resp.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("Referrer-Policy", "same-origin")
+        h.setdefault("Content-Security-Policy",
+                     "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                     "script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if request.path.startswith(("/admin", "/api", "/checkin", "/healthz")):
+            h["Cache-Control"] = "no-store"
+        elif request.path.startswith(("/ticket", "/resend")):
+            # A ticket QR works like a password: keep it out of shared and proxy caches.
+            h["Cache-Control"] = "private, no-store"
+            h.pop("Expires", None)
+        return resp
+
+    @app.before_request
+    def detect_unconfigured_proxy():
+        if not trust_proxy and request.headers.get("X-Forwarded-For") and not app.config.get("PROXY_WARN"):
+            app.config["PROXY_WARN"] = True
+            log.warning("Saw an X-Forwarded-For header but TRUST_PROXY is not set. All visitors appear to share "
+                        "the proxy's IP, so the rate limits apply to everyone at once. Set TRUST_PROXY=1.")
+
+    def csrf_token() -> str:
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_urlsafe(24)
+        return session["csrf"]
+
+    def check_csrf():
+        sent, expected = request.form.get("csrf_token", ""), session.get("csrf", "")
+        if not expected or not secrets.compare_digest(sent, expected):
+            abort(400)
+
+    def asset(name: str) -> str:
+        """URL for a static file with its modification time, so browsers never serve a stale copy."""
+        try:
+            v = int((Path(app.static_folder) / name).stat().st_mtime)
+        except OSError:
+            v = 0
+        return url_for("static", filename=name, v=v)
+
+    app.jinja_env.globals.update(csrf_token=csrf_token, asset=asset)
+
+    def audit(action: str, ticket_id: str | None = None, detail: str = "", staff: bool = True):
+        actor = (request.remote_addr or "?") if staff else "attendee"
+        with db() as con:
+            con.execute("INSERT INTO audit (at, action, ticket_id, actor, detail) VALUES (?,?,?,?,?)",
+                        (now(), action, ticket_id, actor, detail))
 
     # ------------------------------------------------------------------ QR code
     def qr_path(ticket_id: str) -> Path:
@@ -124,8 +287,14 @@ def create_app(overrides: dict | None = None) -> Flask:
         return path
 
     # -------------------------------------------------------------------- email
-    def send_ticket_email(a: sqlite3.Row) -> str:
-        """Email the ticket. Returns 'sent', 'saved' (no SMTP configured -> .eml in outbox) or 'failed'."""
+    def ticket_url(ticket_id: str) -> str:
+        """Absolute link for emails. Set PUBLIC_URL so links don't point at localhost."""
+        base = app.config["PUBLIC_URL"].rstrip("/")
+        if base:
+            return base + url_for("ticket", ticket_id=ticket_id)
+        return url_for("ticket", ticket_id=ticket_id, _external=True)
+
+    def build_ticket_message(a: sqlite3.Row) -> EmailMessage:
         png = make_qr(a["ticket_id"]).read_bytes()
         cfg = app.config
         sender = cfg["MAIL_FROM"] or cfg["SMTP_USER"] or "tickets@localhost"
@@ -143,15 +312,21 @@ def create_app(overrides: dict | None = None) -> Flask:
         cid = make_msgid(domain="events.local")
         msg.add_alternative(
             render_template("email.html", a=a, cid=cid[1:-1], cfg=cfg,
-                            ticket_url=url_for("ticket", ticket_id=a["ticket_id"], _external=True)),
+                            ticket_url=ticket_url(a["ticket_id"]),
+                            privacy_url=(app.config["PUBLIC_URL"].rstrip("/") + url_for("privacy"))
+                            if app.config["PUBLIC_URL"] else url_for("privacy", _external=True)),
             subtype="html")
         msg.get_payload()[1].add_related(png, "image", "png", cid=cid)
         msg.add_attachment(png, maintype="image", subtype="png",
                            filename=f"ticket-{a['ticket_id']}.png")
+        return msg
 
+    def deliver(msg: EmailMessage, ticket_id: str) -> str:
+        """Send (or, with no SMTP configured, save as .eml). Needs no request context."""
+        cfg = app.config
         if not cfg["SMTP_HOST"]:
-            (data_dir / "outbox" / f"{a['ticket_id']}.eml").write_bytes(bytes(msg))
-            log.warning("SMTP not configured; saved email to data/outbox/%s.eml", a["ticket_id"])
+            (data_dir / "outbox" / f"{ticket_id}.eml").write_bytes(bytes(msg))
+            log.warning("SMTP not configured; saved email to data/outbox/%s.eml", ticket_id)
             return "saved"
         try:
             with smtplib.SMTP(cfg["SMTP_HOST"], cfg["SMTP_PORT"], timeout=15) as s:
@@ -161,8 +336,91 @@ def create_app(overrides: dict | None = None) -> Flask:
                 s.send_message(msg)
             return "sent"
         except Exception:
-            log.exception("Failed to send ticket email to %s", a["email"])
+            log.exception("Failed to send ticket email for %s", ticket_id)
             return "failed"
+
+    def set_email_status(ticket_id: str, status: str):
+        """Record the outcome of a delivery attempt (also counts it, for the retry worker)."""
+        con = connect()
+        try:
+            with con:
+                con.execute(
+                    "UPDATE attendees SET email_status=?, email_attempts=email_attempts+1, email_attempt_at=?"
+                    " WHERE ticket_id=?", (status, now(), ticket_id))
+        finally:
+            con.close()
+
+    def send_ticket_email(a: sqlite3.Row) -> str:
+        """Email the ticket and record the outcome. With real SMTP this runs in the background
+        (returns 'pending') so a slow mail server never holds up the attendee."""
+        msg = build_ticket_message(a)
+        ticket_id = a["ticket_id"]
+        use_thread = app.config.get("EMAIL_ASYNC")
+        if use_thread is None:
+            use_thread = bool(app.config["SMTP_HOST"]) and not app.config.get("TESTING")
+        if use_thread:
+            with db() as con:
+                con.execute("UPDATE attendees SET email_status='pending', email_attempt_at=? WHERE ticket_id=?",
+                            (now(), ticket_id))
+            threading.Thread(target=lambda: set_email_status(ticket_id, deliver(msg, ticket_id)),
+                             daemon=True).start()
+            return "pending"
+        status = deliver(msg, ticket_id)
+        set_email_status(ticket_id, status)
+        return status
+
+    MAX_EMAIL_ATTEMPTS = 5
+
+    def retry_pending_emails(now_dt: datetime | None = None) -> int:
+        """Re-send tickets whose email failed, or got stuck (e.g. the server restarted mid-send).
+        Failed ones back off 2, 4, 8, 16 minutes; stuck ones are picked up after 5 minutes.
+        Each row is claimed with a conditional UPDATE, so several workers never double-send."""
+        now_dt = now_dt or datetime.now(timezone.utc)
+        con = connect()
+        try:
+            candidates = con.execute(
+                "SELECT ticket_id, email_status, email_attempts, email_attempt_at, created_at FROM attendees"
+                " WHERE email_status IN ('pending','sending','failed') AND email_attempts < ?",
+                (MAX_EMAIL_ATTEMPTS,)).fetchall()
+        finally:
+            con.close()
+        sent = 0
+        for r in candidates:
+            last = datetime.fromisoformat(r["email_attempt_at"] or r["created_at"])
+            wait = timedelta(minutes=2 ** r["email_attempts"]) if r["email_status"] == "failed" else timedelta(minutes=5)
+            if now_dt - last < wait:
+                continue
+            con = connect()
+            try:
+                with con:
+                    claimed = con.execute(
+                        "UPDATE attendees SET email_status='sending', email_attempt_at=?"
+                        " WHERE ticket_id=? AND email_status=? AND COALESCE(email_attempt_at,'')=?",
+                        (now_dt.isoformat(timespec="seconds"), r["ticket_id"], r["email_status"],
+                         r["email_attempt_at"] or "")).rowcount
+                    a = con.execute("SELECT * FROM attendees WHERE ticket_id=?", (r["ticket_id"],)).fetchone()
+            finally:
+                con.close()
+            if not claimed or a is None:
+                continue
+            with app.test_request_context(base_url=app.config["PUBLIC_URL"] or "http://localhost"):
+                msg = build_ticket_message(a)
+            set_email_status(r["ticket_id"], deliver(msg, r["ticket_id"]))
+            sent += 1
+        return sent
+
+    def retry_loop():
+        time.sleep(5)
+        while True:
+            try:
+                retry_pending_emails()
+            except Exception:
+                log.exception("Email retry pass failed")
+            time.sleep(60)
+
+    app.retry_pending_emails = retry_pending_emails
+    if app.config["SMTP_HOST"] and not app.config.get("TESTING") and app.config.get("EMAIL_RETRY", True):
+        threading.Thread(target=retry_loop, daemon=True).start()
 
     # -------------------------------------------------------------------- auth
     def staff_required(view):
@@ -194,14 +452,34 @@ def create_app(overrides: dict | None = None) -> Flask:
         ] + [i for i in extra if i.get("rows")]
         return render_template("event.html", items=items)
 
+    def is_full() -> bool:
+        cap = app.config["CAPACITY"]
+        return bool(cap) and stats()["total"] >= cap
+
+    @app.get("/privacy")
+    def privacy():
+        return render_template("privacy.html")
+
+    @app.get("/healthz")
+    def healthz():
+        """For uptime monitors and hosting platforms. Reveals nothing beyond up/down."""
+        try:
+            db().execute("SELECT 1").fetchone()
+        except sqlite3.Error:
+            log.exception("Health check failed")
+            return jsonify(status="error"), 503
+        return jsonify(status="ok")
+
     @app.get("/register")
     def register_form():
-        return render_template("register.html", form={}, errors={})
+        errors = {"_form": "Registration is full."} if is_full() else {}
+        return render_template("register.html", form={}, errors=errors)
 
     @app.post("/register")
     def register():
         form = {k: (request.form.get(k) or "").strip()
                 for k in ("full_name", "email", "organization", "phone")}
+        form["consent"] = "on" if request.form.get("consent") == "on" else ""
         errors: dict[str, str] = {}
         if request.form.get("website"):  # honeypot
             abort(400)
@@ -213,30 +491,63 @@ def create_app(overrides: dict | None = None) -> Flask:
             errors["organization"] = "Please enter your organization."
         if not PHONE_RE.match(form["phone"]):
             errors["phone"] = "Please enter a valid phone number."
+        if not form["consent"]:
+            errors["consent"] = "Please accept the privacy notice to register."
         for k, limit in (("full_name", 120), ("email", 200), ("organization", 160)):
             if len(form[k]) > limit:
                 errors[k] = "That's a little too long."
 
+        ip = request.remote_addr or "?"
+        if not errors:
+            wait = limiter.wait_seconds(("reg", ip), app.config["REGISTER_LIMIT"], 3600)
+            if wait:
+                errors["_form"] = f"Too many registrations from this connection. Try again in {ceil(wait / 60)} min."
         if not errors:
             ticket_id = "TKT-" + secrets.token_hex(6).upper()
+            cap = app.config["CAPACITY"] or 10**9
             try:
                 with db() as con:
-                    con.execute(
-                        "INSERT INTO attendees (ticket_id, full_name, email, organization, phone, created_at)"
-                        " VALUES (?,?,?,?,?,?)",
+                    # Single statement, so the capacity check and the insert cannot race.
+                    added = con.execute(
+                        "INSERT INTO attendees (ticket_id, full_name, email, organization, phone, created_at,"
+                        " consent_at, consent_version)"
+                        " SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM attendees) < ?",
                         (ticket_id, form["full_name"], form["email"], form["organization"],
-                         form["phone"], now()))
+                         form["phone"], now(), now(), PRIVACY_VERSION, cap)).rowcount
+                if not added:
+                    errors["_form"] = "Registration is full."
             except sqlite3.IntegrityError:
                 errors["email"] = "This email is already registered. Check your inbox for your ticket."
+            else:
+                if added:
+                    limiter.add(("reg", ip), 3600)
         if errors:
-            return render_template("register.html", form=form, errors=errors), 422
+            code = 429 if "Too many" in errors.get("_form", "") else 409 if "_form" in errors else 422
+            return render_template("register.html", form=form, errors=errors), code
 
         a = db().execute("SELECT * FROM attendees WHERE ticket_id=?", (ticket_id,)).fetchone()
-        make_qr(ticket_id)
-        status = send_ticket_email(a)
-        with db() as con:
-            con.execute("UPDATE attendees SET email_status=? WHERE id=?", (status, a["id"]))
+        audit("register", ticket_id, staff=False)
+        send_ticket_email(a)
         return redirect(url_for("ticket", ticket_id=ticket_id))
+
+    @app.route("/resend", methods=["GET", "POST"])
+    def resend_public():
+        """Lets an attendee get their ticket emailed again. The answer never reveals whether the
+        address is registered, and the ticket only ever goes to the address on file."""
+        sent = False
+        if request.method == "POST":
+            email_addr = (request.form.get("email") or "").strip()
+            ip = request.remote_addr or "?"
+            if limiter.wait_seconds(("resend-ip", ip), 5, 3600):
+                return render_template("resend.html", sent=False, error="Too many requests. Please try again later."), 429
+            limiter.add(("resend-ip", ip), 3600)
+            if EMAIL_RE.match(email_addr) and not limiter.wait_seconds(("resend-mail", email_addr.lower()), 1, 600):
+                a = db().execute("SELECT * FROM attendees WHERE email=?", (email_addr,)).fetchone()
+                if a:
+                    limiter.add(("resend-mail", email_addr.lower()), 600)
+                    send_ticket_email(a)
+            sent = True
+        return render_template("resend.html", sent=sent, error=None)
 
     @app.get("/ticket/<ticket_id>")
     def ticket(ticket_id):
@@ -255,19 +566,50 @@ def create_app(overrides: dict | None = None) -> Flask:
         return send_file(make_qr(ticket_id), mimetype="image/png")
 
     # ------------------------------------------------------------- staff pages
+    # A device that has signed in with the right PIN before gets a signed "staff device" cookie.
+    # Wrong guesses from unknown devices can lock *them* out, but never a known staff device, so
+    # nobody on the venue Wi-Fi can lock the real staff out by guessing PINs. Without the cookie
+    # you cannot bypass anything: you still need the PIN, and a known device has its own, wider limit.
+    device_cookie = URLSafeTimedSerializer(app.secret_key, salt="staff-device")
+    DEVICE_TTL = 30 * 24 * 3600
+
+    def is_known_staff_device() -> bool:
+        raw = request.cookies.get("staff_device")
+        if not raw:
+            return False
+        try:
+            return device_cookie.loads(raw, max_age=DEVICE_TTL) == "ok"
+        except BadSignature:
+            return False
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         error = None
         if request.method == "POST":
+            check_csrf()
+            ip = request.remote_addr or "?"
+            known = is_known_staff_device()
+            key = ("login-known", ip) if known else ("login", ip)
+            limit = app.config["LOGIN_LIMIT"] * (4 if known else 1)
+            wait = limiter.wait_seconds(key, limit, 900)
+            if wait:
+                return render_template("login.html", error=f"Too many attempts. Try again in {ceil(wait / 60)} min."), 429
             if secrets.compare_digest(request.form.get("pin", ""), app.config["STAFF_PIN"]):
+                limiter.clear(key)
+                session.clear()  # fresh session on privilege change
                 session["staff"] = True
                 nxt = request.args.get("next", "")
-                return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("checkin"))
+                resp = redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("checkin"))
+                resp.set_cookie("staff_device", device_cookie.dumps("ok"), max_age=DEVICE_TTL, httponly=True,
+                                samesite="Lax", secure=bool(app.config.get("SESSION_COOKIE_SECURE")))
+                return resp
+            limiter.add(key, 900)
             error = "Incorrect PIN."
         return render_template("login.html", error=error), (401 if error else 200)
 
     @app.post("/logout")
     def logout():
+        check_csrf()
         session.clear()
         return redirect(url_for("index"))
 
@@ -280,7 +622,10 @@ def create_app(overrides: dict | None = None) -> Flask:
     @staff_required
     def admin():
         rows = db().execute("SELECT * FROM attendees ORDER BY created_at DESC, id DESC").fetchall()
-        return render_template("admin.html", rows=rows, stats=stats())
+        activity = db().execute("SELECT * FROM audit ORDER BY id DESC LIMIT 10").fetchall()
+        return render_template("admin.html", rows=rows, stats=stats(), activity=activity,
+                               capacity=app.config["CAPACITY"], proxy_warning=app.config.get("PROXY_WARN"),
+                               privacy_warning=not app.config["PRIVACY_CONTACT"])
 
     @app.get("/admin/export.csv")
     @staff_required
@@ -289,12 +634,13 @@ def create_app(overrides: dict | None = None) -> Flask:
         out = io.StringIO()
         w = csv.writer(out)
         w.writerow(["ticket_id", "full_name", "email", "organization", "phone",
-                    "registered_at", "email_status", "checked_in_at"])
+                    "registered_at_utc", "email_status", "checked_in_at_utc", "consent_at_utc", "consent_version"])
         for r in rows:
             # Prefix formula-leading characters so spreadsheets don't execute them.
-            w.writerow([("'" + v if isinstance(v, str) and v[:1] in "=+-@" else v) for v in
+            w.writerow([csv_safe(v) for v in
                         (r["ticket_id"], r["full_name"], r["email"], r["organization"], r["phone"],
-                         r["created_at"], r["email_status"], r["checked_in_at"] or "")])
+                         r["created_at"], r["email_status"], r["checked_in_at"] or "",
+                         r["consent_at"] or "", r["consent_version"] or "")])
         return Response(out.getvalue(), mimetype="text/csv",
                         headers={"Content-Disposition": "attachment; filename=attendees.csv"})
 
@@ -316,10 +662,14 @@ def create_app(overrides: dict | None = None) -> Flask:
         a = con.execute("SELECT * FROM attendees WHERE ticket_id=?", (code,)).fetchone()
         if not a:
             return jsonify(status="invalid", message="Ticket not found.", **stats()), 404
+        data = request.get_json(silent=True) or {}
+        offline = "at" in data  # scan was queued on a device that had no connection
         with con:
             changed = con.execute(
                 "UPDATE attendees SET checked_in_at=? WHERE id=? AND checked_in_at IS NULL",
-                (now(), a["id"])).rowcount
+                (clean_ts(data["at"]) if offline else now(), a["id"])).rowcount
+        if changed:
+            audit("checkin", code, "synced from offline queue" if offline else "")
         a = con.execute("SELECT * FROM attendees WHERE id=?", (a["id"],)).fetchone()
         info = dict(name=a["full_name"], organization=a["organization"], ticket_id=a["ticket_id"],
                     checked_in_at=a["checked_in_at"], **stats())
@@ -335,6 +685,7 @@ def create_app(overrides: dict | None = None) -> Flask:
             n = con.execute("UPDATE attendees SET checked_in_at=NULL WHERE ticket_id=?", (code,)).rowcount
         if not n:
             return jsonify(status="invalid", message="Ticket not found."), 404
+        audit("undo", code)
         return jsonify(status="ok", message="Check-in undone", **stats())
 
     @app.post("/api/resend")
@@ -344,10 +695,53 @@ def create_app(overrides: dict | None = None) -> Flask:
         a = db().execute("SELECT * FROM attendees WHERE ticket_id=?", (code,)).fetchone()
         if not a:
             return jsonify(status="invalid", message="Ticket not found."), 404
+        if limiter.wait_seconds(("staff-resend", code), 1, 30):
+            return jsonify(status="error", message="Already sent a moment ago. Wait 30 seconds."), 429
+        limiter.add(("staff-resend", code), 30)
         status = send_ticket_email(a)
-        with db() as con:
-            con.execute("UPDATE attendees SET email_status=? WHERE id=?", (status, a["id"]))
+        audit("resend", code)
         return jsonify(status="ok", email_status=status)
+
+    @app.post("/api/delete")
+    @staff_required
+    def api_delete():
+        code = payload_code()
+        with db() as con:
+            n = con.execute("DELETE FROM attendees WHERE ticket_id=?", (code,)).rowcount
+        if not n:
+            return jsonify(status="invalid", message="Ticket not found."), 404
+        for p in (qr_path(code), data_dir / "outbox" / f"{code}.eml"):
+            p.unlink(missing_ok=True)
+        audit("delete", code)
+        return jsonify(status="ok", message="Attendee deleted", **stats())
+
+    @app.cli.command("purge")
+    @click.option("--days", type=int, required=True,
+                  help="Delete attendees who registered more than this many days ago.")
+    @click.option("--yes", is_flag=True, help="Actually delete. Without it this only shows what would go.")
+    def purge_command(days, yes):
+        """Delete old attendee data (rows, QR images, saved emails, audit entries for them)."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+        con = connect()
+        ids = [r["ticket_id"] for r in con.execute(
+            "SELECT ticket_id FROM attendees WHERE created_at < ?", (cutoff,))]
+        click.echo(f"{len(ids)} attendee(s) registered before {cutoff}.")
+        if not ids or not yes:
+            click.echo("Nothing deleted." if ids else "Nothing to do.")
+            if ids:
+                click.echo("Dry run: add --yes to delete them.")
+            con.close()
+            return
+        with con:
+            con.executemany("DELETE FROM attendees WHERE ticket_id=?", [(i,) for i in ids])
+            con.executemany("DELETE FROM audit WHERE ticket_id=?", [(i,) for i in ids])
+            con.execute("INSERT INTO audit (at, action, actor, detail) VALUES (?,?,?,?)",
+                        (now(), "purge", "cli", f"{len(ids)} attendees older than {days} days"))
+        con.close()
+        for i in ids:
+            for p in (qr_path(i), data_dir / "outbox" / f"{i}.eml"):
+                p.unlink(missing_ok=True)
+        click.echo(f"Deleted {len(ids)} attendee(s).")
 
     return app
 
@@ -355,4 +749,4 @@ def create_app(overrides: dict | None = None) -> Flask:
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG") == "1")
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8000")), debug=os.getenv("FLASK_DEBUG") == "1")

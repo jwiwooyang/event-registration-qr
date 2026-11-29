@@ -1,13 +1,17 @@
 import email
+import re
 import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
 from email import policy
 
 import pytest
 
 from app import create_app
 
-GOOD = {"full_name": "Jane Appleseed", "email": "jane@example.com",
-        "organization": "Acme Inc.", "phone": "+1 415 555 0123"}
+FIELDS = {"full_name": "Jane Appleseed", "email": "jane@example.com",
+          "organization": "Acme Inc.", "phone": "+1 415 555 0123"}
+GOOD = {**FIELDS, "consent": "on"}  # what the form posts when the privacy box is ticked
 
 
 @pytest.fixture
@@ -23,8 +27,14 @@ def client(app):
 @pytest.fixture
 def staff(app):
     c = app.test_client()
-    c.post("/login", data={"pin": "123456"})
+    login(c)
     return c
+
+
+def login(client, pin="123456"):
+    html = client.get("/login").get_data(as_text=True)
+    token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    return client.post("/login", data={"pin": pin, "csrf_token": token})
 
 
 def register(client, **over):
@@ -42,7 +52,7 @@ def test_registration_stores_every_field(app, client):
     r = register(client)
     assert r.status_code == 302 and "/ticket/TKT-" in r.headers["Location"]
     (row,) = rows(app)
-    assert (row["full_name"], row["email"], row["organization"], row["phone"]) == tuple(GOOD.values())
+    assert (row["full_name"], row["email"], row["organization"], row["phone"]) == tuple(FIELDS.values())
     assert row["checked_in_at"] is None
 
 
@@ -103,7 +113,7 @@ def test_smtp_is_used_when_configured(tmp_path, monkeypatch):
 
     monkeypatch.setattr("app.smtplib.SMTP", FakeSMTP)
     app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1", "SMTP_HOST": "smtp.test",
-                      "SMTP_USER": "me@test", "SMTP_PASSWORD": "pw"})
+                      "SMTP_USER": "me@test", "SMTP_PASSWORD": "pw", "EMAIL_ASYNC": False})
     app.test_client().post("/register", data=GOOD)
     assert ("msg", GOOD["email"]) in sent and rows(app)[0]["email_status"] == "sent"
 
@@ -126,7 +136,7 @@ def test_staff_routes_require_login(client):
     assert client.post("/api/checkin", json={"code": "x"}).status_code == 401
     assert client.get("/checkin").status_code == 302
     assert client.get("/admin").status_code == 302
-    assert client.post("/login", data={"pin": "wrong"}).status_code == 401
+    assert login(client, "wrong").status_code == 401
 
 
 def test_csv_export_neutralises_formulas(app, client, staff):
@@ -171,3 +181,382 @@ def test_error_lines_render_on_the_screen(client):
 def test_staff_pages_render_when_signed_in(staff):
     for p in ("/checkin", "/admin"):
         assert staff.get(p).status_code == 200
+
+
+# Hardening ---------------------------------------------------------------------------
+def test_email_link_uses_public_url(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1", "PUBLIC_URL": "https://events.example.com/"})
+    app.test_client().post("/register", data=GOOD)
+    row = rows(app)[0]
+    msg = email.message_from_bytes(
+        (tmp_path / "outbox" / f"{row['ticket_id']}.eml").read_bytes(), policy=policy.default)
+    html = msg.get_body(("html",)).get_content()
+    assert f'href="https://events.example.com/ticket/{row["ticket_id"]}"' in html
+
+
+def test_login_locks_out_after_repeated_wrong_pins(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "LOGIN_LIMIT": 3})
+    c = app.test_client()
+    assert [login(c, "000000").status_code for _ in range(3)] == [401, 401, 401]
+    r = login(c, "123456")  # even the right PIN is refused while locked
+    assert r.status_code == 429 and b"Too many attempts" in r.data
+
+
+def test_successful_login_resets_the_counter(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "LOGIN_LIMIT": 3})
+    c = app.test_client()
+    login(c, "0"); login(c, "0")
+    assert login(c, "123456").status_code == 302
+    c2 = app.test_client()
+    assert login(c2, "0").status_code == 401
+
+
+def test_registration_is_rate_limited_per_ip(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1", "REGISTER_LIMIT": 2})
+    c = app.test_client()
+    codes = [c.post("/register", data={**GOOD, "email": f"p{i}@example.com"}).status_code for i in range(3)]
+    assert codes == [302, 302, 429]
+    assert len(rows(app)) == 2  # the blocked attempt neither stored data nor sent mail
+
+
+def test_csv_keeps_phone_numbers_but_neutralises_formulas(app, client, staff):
+    register(client, organization="=1+1", full_name="-2+3 Mallory")
+    out = staff.get("/admin/export.csv").get_data(as_text=True)
+    assert "+1 415 555 0123" in out and "'+1 415" not in out
+    assert "'=1+1" in out and "'-2+3 Mallory" in out
+
+
+# Round 2: security, resilience, operations --------------------------------------------
+def test_security_headers_and_no_store_on_staff_pages(staff, client):
+    h = client.get("/").headers
+    assert h["X-Frame-Options"] == "DENY" and h["X-Content-Type-Options"] == "nosniff"
+    assert "frame-ancestors 'none'" in h["Content-Security-Policy"]
+    assert staff.get("/admin").headers["Cache-Control"] == "no-store"
+
+
+def test_login_requires_csrf_token(client):
+    assert client.post("/login", data={"pin": "123456"}).status_code == 400
+    assert client.post("/logout").status_code == 400
+
+
+def test_static_urls_are_versioned(client):
+    assert re.search(r"/static/style\.css\?v=\d+", client.get("/").get_data(as_text=True))
+
+
+def test_generated_staff_pin_is_stable_across_workers(tmp_path):
+    a = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": ""})
+    b = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": ""})
+    assert a.config["STAFF_PIN"] == b.config["STAFF_PIN"] != ""
+    assert re.fullmatch(r"\d{6}", a.config["STAFF_PIN"])
+
+
+def test_schema_migrates_and_old_databases_upgrade(tmp_path):
+    from app import SCHEMA
+    db_path = tmp_path / "event.db"
+    con = sqlite3.connect(db_path)
+    con.executescript(SCHEMA)  # a v0 database with no audit table
+    con.close()
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1"})
+    con = sqlite3.connect(app.config["DB_PATH"])
+    assert con.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert con.execute("SELECT name FROM sqlite_master WHERE name='audit'").fetchone()
+
+
+def test_email_is_sent_in_the_background(tmp_path, monkeypatch):
+    sent = []
+
+    class SlowSMTP:
+        def __init__(self, host, port, timeout): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): pass
+        def login(self, u, p): pass
+        def send_message(self, m): time.sleep(0.3); sent.append(m["To"])
+
+    monkeypatch.setattr("app.smtplib.SMTP", SlowSMTP)
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1", "SMTP_HOST": "smtp.test", "EMAIL_ASYNC": True})
+    t0 = time.monotonic()
+    r = app.test_client().post("/register", data=GOOD)
+    assert r.status_code == 302 and time.monotonic() - t0 < 0.25  # did not wait for SMTP
+    assert rows(app)[0]["email_status"] == "pending"
+    for _ in range(40):
+        if rows(app)[0]["email_status"] != "pending":
+            break
+        time.sleep(0.05)
+    assert rows(app)[0]["email_status"] == "sent" and sent == [GOOD["email"]]
+
+
+def test_capacity_is_enforced(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1", "CAPACITY": 1})
+    c = app.test_client()
+    assert register(c).status_code == 302
+    r = register(c, email="second@example.com")
+    assert r.status_code == 409 and b"Registration is full" in r.data and len(rows(app)) == 1
+    assert b"Registration is full" in c.get("/register").data
+
+
+def test_public_resend_sends_only_to_registered_address_and_never_reveals_it(app, client):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    eml = app.config["DATA_DIR"] / "outbox" / f"{code}.eml"
+    eml.unlink()
+    ok = client.post("/resend", data={"email": GOOD["email"]})
+    unknown = client.post("/resend", data={"email": "nobody@example.com"})
+    assert eml.exists()
+    assert b"If that email is registered" in ok.data and b"If that email is registered" in unknown.data
+    assert not list((app.config["DATA_DIR"] / "outbox").glob("*nobody*"))
+    eml.unlink()
+    client.post("/resend", data={"email": GOOD["email"]})  # same address again within 10 minutes
+    assert not eml.exists()
+
+
+def test_staff_resend_is_throttled(app, client, staff):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    assert staff.post("/api/resend", json={"code": code}).status_code == 200
+    assert staff.post("/api/resend", json={"code": code}).status_code == 429
+
+
+def test_delete_attendee_removes_data_and_is_audited(app, client, staff):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    qr = app.config["DATA_DIR"] / "qrcodes" / f"{code}.png"
+    assert qr.exists()
+    assert staff.post("/api/delete", json={"code": code}).json["status"] == "ok"
+    assert rows(app) == [] and not qr.exists()
+    assert client.get(f"/ticket/{code}").status_code == 404
+    assert staff.post("/api/delete", json={"code": code}).status_code == 404
+    con = sqlite3.connect(app.config["DB_PATH"])
+    assert [r[0] for r in con.execute("SELECT action FROM audit ORDER BY id")] == ["register", "delete"]
+
+
+def test_checkin_and_undo_are_audited_without_personal_data(app, client, staff):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    staff.post("/api/checkin", json={"code": code}); staff.post("/api/undo", json={"code": code})
+    con = sqlite3.connect(app.config["DB_PATH"])
+    entries = con.execute("SELECT action, ticket_id, actor, detail FROM audit ORDER BY id").fetchall()
+    assert [e[0] for e in entries] == ["register", "checkin", "undo"]
+    assert entries[0][2] == "attendee" and GOOD["email"] not in str(entries)
+
+
+def test_offline_scans_keep_their_original_time_when_synced(app, client, staff):
+    register(client); register(client, email="b@example.com"); register(client, email="c@example.com")
+    a, b, c = [r["ticket_id"] for r in rows(app)]
+    hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(timespec="seconds")
+    staff.post("/api/checkin", json={"code": a, "at": hour_ago})
+    staff.post("/api/checkin", json={"code": b, "at": future})
+    staff.post("/api/checkin", json={"code": c, "at": "not a date"})
+    got = {r["ticket_id"]: r["checked_in_at"] for r in rows(app)}
+    assert got[a].startswith(hour_ago[:16])  # honoured
+    now_prefix = datetime.now(timezone.utc).isoformat(timespec="minutes")[:13]
+    assert got[b].startswith(now_prefix) and got[c].startswith(now_prefix)  # future/garbage -> now
+
+
+# Round 3: caching, lockout fairness, proxies, email retries ------------------------------------
+def test_ticket_pages_and_qr_are_never_cached(app, client):
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    for path in (f"/ticket/{code}", f"/ticket/{code}/qr.png", "/resend"):
+        h = client.get(path).headers
+        assert h["Cache-Control"] == "private, no-store" and "Expires" not in h, path
+
+
+def test_known_staff_device_cannot_be_locked_out_by_strangers(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "LOGIN_LIMIT": 3})
+    staff_phone = app.test_client()
+    assert login(staff_phone).status_code == 302
+    token = staff_phone.get_cookie("staff_device").value
+
+    stranger = app.test_client()  # same IP in tests, like someone on the venue Wi-Fi
+    for _ in range(3):
+        login(stranger, "000000")
+    assert login(stranger, "123456").status_code == 429  # strangers are locked out...
+
+    returning = app.test_client()
+    returning.set_cookie("staff_device", token)
+    assert login(returning).status_code == 302  # ...but a known staff device still gets in
+
+    forged = app.test_client()
+    forged.set_cookie("staff_device", "not-a-real-token")
+    assert login(forged, "123456").status_code == 429  # a forged cookie bypasses nothing
+
+
+def test_known_devices_still_have_a_limit_and_still_need_the_pin(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "LOGIN_LIMIT": 2})
+    first = app.test_client()
+    login(first)
+    token = first.get_cookie("staff_device").value
+    thief = app.test_client()
+    thief.set_cookie("staff_device", token)
+    assert [login(thief, "000000").status_code for _ in range(8)] == [401] * 8  # 2 x 4 attempts
+    assert login(thief, "123456").status_code == 429
+
+
+def test_proxy_without_trust_proxy_is_flagged_to_staff(app, client, staff):
+    client.get("/", headers={"X-Forwarded-For": "203.0.113.9"})
+    assert b"Check your setup" in staff.get("/admin").data
+
+
+def test_no_warning_without_a_proxy(app, client, staff):
+    client.get("/")
+    assert b"Check your setup" not in staff.get("/admin").data
+
+
+def test_trust_proxy_gives_each_visitor_their_own_limits(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY", "1")
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "LOGIN_LIMIT": 2})
+    c = app.test_client()
+    proxy = {"REMOTE_ADDR": "10.0.0.1"}
+
+    def attempt(ip, pin):
+        html = c.get("/login", environ_overrides=proxy, headers={"X-Forwarded-For": ip}).get_data(as_text=True)
+        token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+        return c.post("/login", data={"pin": pin, "csrf_token": token}, environ_overrides=proxy,
+                      headers={"X-Forwarded-For": ip}).status_code
+
+    assert [attempt("198.51.100.1", "000000") for _ in range(2)] == [401, 401]
+    assert attempt("198.51.100.1", "123456") == 429  # that visitor is locked out...
+    assert attempt("198.51.100.2", "123456") == 302  # ...a different visitor is not
+
+
+class FlakySMTP:
+    """SMTP stand-in whose first `fail_first` sends raise; counts every attempt."""
+    attempts = 0
+    fail_first = 0
+
+    def __init__(self, host, port, timeout): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def starttls(self): pass
+    def login(self, u, p): pass
+
+    def send_message(self, m):
+        FlakySMTP.attempts += 1
+        if FlakySMTP.attempts <= FlakySMTP.fail_first:
+            raise OSError("smtp down")
+
+
+def smtp_app(tmp_path, monkeypatch, fail_first):
+    FlakySMTP.attempts, FlakySMTP.fail_first = 0, fail_first
+    monkeypatch.setattr("app.smtplib.SMTP", FlakySMTP)
+    return create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1", "SMTP_HOST": "smtp.test", "EMAIL_ASYNC": False})
+
+
+def test_failed_email_is_retried_after_a_backoff(tmp_path, monkeypatch):
+    app = smtp_app(tmp_path, monkeypatch, fail_first=1)
+    app.test_client().post("/register", data=GOOD)
+    assert rows(app)[0]["email_status"] == "failed" and rows(app)[0]["email_attempts"] == 1
+    assert app.retry_pending_emails() == 0  # too soon: backs off 2 minutes
+    later = datetime.now(timezone.utc) + timedelta(minutes=3)
+    assert app.retry_pending_emails(later) == 1
+    assert rows(app)[0]["email_status"] == "sent"
+    assert app.retry_pending_emails(later + timedelta(hours=1)) == 0  # nothing left to do
+
+
+def test_retries_give_up_after_five_attempts(tmp_path, monkeypatch):
+    app = smtp_app(tmp_path, monkeypatch, fail_first=999)
+    app.test_client().post("/register", data=GOOD)
+    base = datetime.now(timezone.utc)
+    for i in range(1, 12):
+        app.retry_pending_emails(base + timedelta(hours=3 * i))
+    assert FlakySMTP.attempts == 5 and rows(app)[0]["email_status"] == "failed"
+
+
+def test_emails_stuck_in_pending_are_picked_up(tmp_path, monkeypatch):
+    app = smtp_app(tmp_path, monkeypatch, fail_first=0)
+    app.test_client().post("/register", data=GOOD)
+    long_ago = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(timespec="seconds")
+    con = sqlite3.connect(app.config["DB_PATH"])
+    con.execute("UPDATE attendees SET email_status='pending', email_attempts=0, email_attempt_at=?", (long_ago,))
+    con.commit(); con.close()
+    FlakySMTP.attempts = 0
+    assert app.retry_pending_emails() == 1 and rows(app)[0]["email_status"] == "sent"
+
+
+def test_an_email_being_sent_right_now_is_left_alone(tmp_path, monkeypatch):
+    app = smtp_app(tmp_path, monkeypatch, fail_first=0)
+    app.test_client().post("/register", data=GOOD)
+    recent = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(timespec="seconds")
+    con = sqlite3.connect(app.config["DB_PATH"])
+    con.execute("UPDATE attendees SET email_status='sending', email_attempt_at=?", (recent,))
+    con.commit(); con.close()
+    FlakySMTP.attempts = 0
+    assert app.retry_pending_emails() == 0 and FlakySMTP.attempts == 0
+
+
+# Round 4: health check, privacy notice and consent, data purge ------------------------------------
+def test_healthz_reports_up_without_leaking_anything(client):
+    r = client.get("/healthz")
+    assert r.status_code == 200 and r.json == {"status": "ok"} and r.headers["Cache-Control"] == "no-store"
+
+
+def test_healthz_reports_503_when_the_database_is_broken(app, client, monkeypatch):
+    def boom(*a, **k): raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr("app.sqlite3.connect", boom)
+    assert client.get("/healthz").status_code == 503
+
+
+def test_registration_requires_consent(app, client):
+    r = client.post("/register", data=FIELDS)  # box not ticked
+    assert r.status_code == 422 and b'id="consent-err"' in r.data and rows(app) == []
+
+
+def test_consent_is_recorded_with_time_and_notice_version(app, client, staff):
+    from app import PRIVACY_VERSION
+    register(client)
+    row = rows(app)[0]
+    assert row["consent_version"] == PRIVACY_VERSION and row["consent_at"]
+    csv_out = staff.get("/admin/export.csv").get_data(as_text=True)
+    assert "consent_at_utc,consent_version" in csv_out and PRIVACY_VERSION in csv_out
+
+
+def test_form_keeps_the_tick_when_other_fields_are_wrong(client):
+    html = register(client, email="nope").get_data(as_text=True)
+    assert re.search(r'id="consent"[^>]*checked', html)
+
+
+def test_privacy_page_describes_the_data_and_uses_the_configured_contact(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "1", "PRIVACY_CONTACT": "privacy@example.org",
+                      "ORGANIZER_NAME": "Example Org", "SMTP_HOST": "smtp.example.net"})
+    html = app.test_client().get("/privacy").get_data(as_text=True)
+    for needle in ("full name", "phone number", "privacy@example.org", "Example Org", "smtp.example.net", "No analytics"):
+        assert needle in html
+
+
+def test_privacy_link_is_on_every_page_and_in_the_email(app, client):
+    assert 'href="/privacy"' in client.get("/").get_data(as_text=True)
+    register(client)
+    code = rows(app)[0]["ticket_id"]
+    msg = email.message_from_bytes(
+        (app.config["DATA_DIR"] / "outbox" / f"{code}.eml").read_bytes(), policy=policy.default)
+    assert "/privacy" in msg.get_body(("html",)).get_content()
+
+
+def test_admin_warns_until_a_privacy_contact_is_set(tmp_path):
+    for contact, expect in (("", True), ("privacy@example.org", False)):
+        app = create_app({"DATA_DIR": tmp_path / (contact or "none"), "STAFF_PIN": "123456", "PRIVACY_CONTACT": contact})
+        c = app.test_client(); login(c)
+        assert (b"Set a privacy contact" in c.get("/admin").data) is expect
+
+
+def test_purge_dry_run_then_delete_removes_everything_for_old_attendees(app, client):
+    register(client); register(client, email="new@example.com")
+    old, new = [r["ticket_id"] for r in rows(app)]
+    con = sqlite3.connect(app.config["DB_PATH"])
+    con.execute("UPDATE attendees SET created_at='2020-01-01T00:00:00+00:00' WHERE ticket_id=?", (old,))
+    con.commit(); con.close()
+    qr, eml = (app.config["DATA_DIR"] / "qrcodes" / f"{old}.png"), (app.config["DATA_DIR"] / "outbox" / f"{old}.eml")
+    runner = app.test_cli_runner()
+
+    dry = runner.invoke(args=["purge", "--days", "30"])
+    assert "1 attendee(s)" in dry.output and "Dry run" in dry.output and len(rows(app)) == 2
+
+    done = runner.invoke(args=["purge", "--days", "30", "--yes"])
+    assert "Deleted 1" in done.output
+    assert [r["ticket_id"] for r in rows(app)] == [new]
+    assert not qr.exists() and not eml.exists()
+    con = sqlite3.connect(app.config["DB_PATH"])
+    assert con.execute("SELECT COUNT(*) FROM audit WHERE ticket_id=?", (old,)).fetchone()[0] == 0
+    assert con.execute("SELECT detail FROM audit WHERE action='purge'").fetchone()

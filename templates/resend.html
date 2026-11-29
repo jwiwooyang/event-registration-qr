@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_ui.html" import device, icon with context %}
+{% block title %}Resend ticket · {{ config.EVENT_NAME }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <header class="hero">
+    <h1 class="enter d1" style="font-size:clamp(2.2rem,5vw,3.4rem)">Lost your ticket?</h1>
+    <p class="lede enter d2">Enter the email you registered with and we'll send it again.</p>
+  </header>
+  <div class="enter d3">
+  {% call device(status='SENT ✓' if sent else 'READY', narrow=true) %}
+    <form method="post" action="{{ url_for('resend_public') }}" novalidate>
+      <div class="bezel"><div class="crt">
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · TICKET · READY.</div>
+        {% if sent %}
+          <p role="status" style="margin:0">&gt; If that email is registered, we've sent the ticket again. Check your inbox and spam folder.</p>
+        {% else %}
+          <label class="line" for="email"><span class="gt" aria-hidden="true">&gt;</span><span class="k">Email</span>
+            <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required autofocus></label>
+          {% if error %}<div class="crt-err" role="alert">! {{ error }}</div>{% endif %}
+        {% endif %}
+        <div class="roll" aria-hidden="true"></div>
+      </div></div>
+      <div class="controls" style="justify-content:space-between">
+        <a class="key small" href="{{ url_for('register') }}">Back</a>
+        {% if not sent %}<button class="key primary" type="submit">Send ticket {{ icon('enter') }}</button>{% endif %}
+      </div>
+    </form>
+  {% endcall %}
+  </div>
+</main>
+{% endblock %}

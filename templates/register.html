@@ -4,6 +4,7 @@
 {% block body %}
 <main class="wrap">
   <header class="hero">
+    <div class="eyebrow enter">{{ config.EVENT_NAME }}</div>
     <h1 class="enter d1">Reserve your spot.</h1>
     <p class="lede enter d2">We email your QR ticket as soon as you register.</p>
   </header>
@@ -13,11 +14,11 @@
     <form id="reg" method="post" action="{{ url_for('register') }}" novalidate>
       <div class="bezel"><div class="crt">
         <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · REGISTRATION · READY.</div>
-        {% macro line(name, label, type, auto, ph) %}
+        {% macro line(name, label, type, auto, ph, hint='next') %}
         <label class="line {{ 'bad' if errors.get(name) }}" for="{{ name }}">
           <span class="gt" aria-hidden="true">&gt;</span>
           <span class="k">{{ label }}</span>
-          <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ form.get(name, '') }}" autocomplete="{{ auto }}" placeholder="{{ ph }}" required
+          <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ form.get(name, '') }}" autocomplete="{{ auto }}" enterkeyhint="{{ hint }}" placeholder="{{ ph }}" required
                  {% if errors.get(name) %}aria-invalid="true" aria-describedby="{{ name }}-err"{% endif %}>
         </label>
         {% if errors.get(name) %}<div class="crt-err" id="{{ name }}-err" role="alert">! {{ errors[name] }}</div>{% endif %}
@@ -25,12 +26,19 @@
         {{ line('full_name', 'Name', 'text', 'name', 'Your full name') }}
         {{ line('email', 'Email', 'email', 'email', 'you@example.com') }}
         {{ line('organization', 'Organization', 'text', 'organization', 'Company, school or group') }}
-        {{ line('phone', 'Phone', 'tel', 'tel', 'Mobile number') }}
+        {{ line('phone', 'Phone', 'tel', 'tel', 'Mobile number', 'go') }}
+        {% if errors.get('_form') %}<div class="crt-err" role="alert" style="margin-top:8px">! {{ errors['_form'] }}</div>{% endif %}
+        <div class="consent {{ 'bad' if errors.get('consent') }}">
+          <input type="checkbox" id="consent" name="consent" value="on" aria-required="true" {{ 'checked' if form.get('consent') }}
+                 {% if errors.get('consent') %}aria-invalid="true" aria-describedby="consent-err"{% endif %}>
+          <label for="consent">I agree to the <a href="{{ url_for('privacy') }}" target="_blank" rel="noopener">privacy notice</a></label>
+        </div>
+        {% if errors.get('consent') %}<div class="crt-err" id="consent-err" role="alert">! {{ errors['consent'] }}</div>{% endif %}
         <div class="sr-only" aria-hidden="true" style="position:absolute;left:-9999px"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
         <div class="roll" aria-hidden="true"></div>
       </div></div>
       <div class="controls">
-        <div class="left-ctl"></div>
+        <div class="left-ctl"><a class="engraved" href="{{ url_for('resend_public') }}" style="text-decoration:underline">Already registered? Resend my ticket</a></div>
         <div class="send">
           <span class="engraved"><i class="led-dot"></i>Transmit</span>
           <button class="key primary" type="submit">Register {{ icon('enter') }}</button>

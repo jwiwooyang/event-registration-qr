@@ -15,7 +15,7 @@ Plus a staff **Attendees** dashboard (search, resend email, undo check-in, CSV e
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env          # optional, see below
-python app.py                 # http://localhost:5000
+python app.py                 # http://localhost:8000
 ```
 
 | Page | URL | Who |
@@ -24,6 +24,7 @@ python app.py                 # http://localhost:5000
 | Booking (registration form) | `/register` | public |
 | Event view (date, venue, schedule…) | `/event` | public |
 | Ticket (shown after registering) | `/ticket/<id>` | attendee |
+| Resend my ticket | `/resend` | attendee |
 | Scanner | `/checkin` | staff (PIN) |
 | Attendees dashboard | `/admin` | staff (PIN) |
 
@@ -35,6 +36,27 @@ The staff PIN is `STAFF_PIN` in `.env`. If unset, a random 6-digit PIN is printe
 - Event view content (schedule, speakers, sponsors…): edit [`event.json`](event.json). Each item has a coin icon (`calendar`, `map-pin`, `clock`, `mic`, `ticket`, `users`), a colour and rows of text.
 - Look and feel: design tokens are CSS custom properties at the top of `static/style.css`; sounds and animations live in `static/device.js`. Sound can be toggled in the nav bar and is always off on staff pages. Motion respects `prefers-reduced-motion`.
 
+## Deploying
+
+- Set `PUBLIC_URL` (e.g. `https://events.example.com`) so ticket links in emails point at your site, and `TRUST_PROXY=1` if a reverse proxy sits in front. With an `https://` `PUBLIC_URL` the session cookie is marked `Secure`.
+- Set `STAFF_PIN`. If you don't, a PIN is generated once and kept in `data/staff_pin`, so every worker and restart uses the same one.
+- `CAPACITY` caps registrations (0 = unlimited). Emails are sent in the background when SMTP is configured; the attendee's ticket page is shown immediately and staff can see delivery status.
+- Limits (per client IP, in memory per process): 5 wrong PINs per 15 minutes and 20 registrations per hour (`LOGIN_LIMIT`, `REGISTER_LIMIT`). A device that has signed in with the right PIN before carries a signed "staff device" cookie (30 days) and gets a 4x wider login limit, so strangers on the same Wi-Fi can't lock your staff out. Restarting the server clears all lockouts.
+- **Behind a proxy, set `TRUST_PROXY=1`.** Otherwise every visitor shares the proxy's IP and the limits apply to everyone at once; the Attendees page shows a warning banner when it sees proxy headers without that setting. Only set it when a proxy really sits in front, because it trusts the `X-Forwarded-For` header.
+- Emails that fail or get stuck are retried automatically (after 2, 4, 8 and 16 minutes, up to 5 attempts in total); staff can still press **Resend**.
+- Ticket pages and QR images are sent with `private, no-store`, so proxies and shared caches never keep them.
+
+## Privacy and data
+
+- `/privacy` explains what is collected and why, who can see it, how long it is kept and how to ask for deletion. Set `ORGANIZER_NAME` and `PRIVACY_CONTACT` (and, if you have one, your real `PRIVACY_RETENTION` wording). The registration form requires a ticked consent box, and each registration stores when the person agreed and which version of the notice (`PRIVACY_VERSION` in `app.py`).
+- Staff can delete a single attendee from the Attendees page. To delete in bulk after the event, run `flask --app app purge --days 30` (dry run) and then add `--yes`. It removes the rows, QR images, saved emails and audit entries for everyone who registered more than that many days ago. If your privacy notice promises deletion, schedule this.
+- This is a plain description of what the software does, not legal advice. If you have attendees in the EU/UK or similar, have the notice reviewed for your situation.
+- `GET /healthz` returns `{"status":"ok"}` (or 503 if the database is unreachable) for uptime monitors and hosting health checks.
+
+## Licenses
+
+Third-party code and licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Email setup
 
 With no `SMTP_HOST` set, emails are written to `data/outbox/<ticket>.eml` (open one in Mail to preview). That's handy for development.
@@ -45,7 +67,7 @@ If sending fails, registration still succeeds; the attendee sees their ticket on
 
 ## Event-day scanning
 
-- **Phone / tablet camera:** open `/checkin`, sign in, tap *Start camera*. Browsers only allow camera access on **HTTPS or localhost**, so for phones deploy behind HTTPS or use a tunnel (e.g. `ngrok http 5000`).
+- **Phone / tablet camera:** open `/checkin`, sign in, tap *Start camera*. Browsers only allow camera access on **HTTPS or localhost**, so for phones deploy behind HTTPS or use a tunnel (e.g. `ngrok http 8000`).
 - **Barcode scanner on a laptop:** USB/Bluetooth scanners act as keyboards. Click the code field on `/checkin` and scan; the ticket ID is typed and submitted with Enter.
 - **Third-party scanner apps:** the QR payload is just the ticket ID (e.g. `TKT-1A2B3C4D5E6F`). Any app can read it; paste or type it into the code field.
 

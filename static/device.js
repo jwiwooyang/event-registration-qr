@@ -69,6 +69,8 @@
     }
   }
   const setStatus = (txt) => $$('.st-text').forEach((e) => { e.textContent = txt; });
+  // The strip is decorative (aria-hidden); only meaningful events go to this polite live region.
+  const announce = (msg) => { const a = $('#announce'); if (a) { a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 50); } };
   const armed = (on) => $$('.device').forEach((d) => d.classList.toggle('armed', on));
 
   // keystrokes and key presses anywhere on a device
@@ -145,10 +147,12 @@
 
     // route free text to a screen
     const route = (txt) => {
-      const s = txt.toLowerCase();
-      if (/schedule|agenda|program|speaker|when|time/.test(s)) return '/event#schedule';
-      if (/where|venue|location|map|address|directions/.test(s)) return '/event#venue';
-      if (/ticket|price|cost|pass/.test(s)) return '/event#tickets';
+      const s = txt.toLowerCase().trim();
+      if (/^(register|sign me up|sign up|book|reserve|join)\b/.test(s)) return '/register';
+      if (/\b(schedule|agenda|programme?|speakers?|what time|when)\b/.test(s)) return '/event#schedule';
+      if (/\b(where|venue|location|map|address|directions?)\b/.test(s)) return '/event#venue';
+      if (/\b(tickets?|price|cost|how much)\b/.test(s)) return '/event#tickets';
+      if (/\b(event|details?|info|about|date)\b/.test(s)) return '/event';
       return '/register';
     };
     const form = $('#prompt-form');
@@ -157,7 +161,7 @@
       const dest = route(ta.value);
       play('thunk');
       if (reduced) { location.href = dest; return; }
-      play('modem', 0.9); setStatus('TRANSMIT'); $('.status').classList.add('sending'); $('.device').classList.add('sending');
+      announce('Opening the next page'); play('modem', 0.9); setStatus('TRANSMIT'); $('.status').classList.add('sending'); $('.device').classList.add('sending');
       setTimeout(() => { location.href = dest; }, 900);
     });
     ta.addEventListener('keydown', (e) => {
@@ -172,21 +176,42 @@
     const fields = $$('input[type=text], input[type=email], input[type=tel]', reg).filter((i) => i.name !== 'website');
     const recount = () => {
       const n = fields.filter((i) => i.value.trim()).length;
-      setStatus(`INPUT ${n}/${fields.length}`); armed(n === fields.length);
+      const c = $('#consent');
+      setStatus(`INPUT ${n}/${fields.length}`); armed(n === fields.length && (!c || c.checked));
     };
     fields.forEach((i) => i.addEventListener('input', () => {
       i.closest('.line').classList.remove('bad');
       const e = $('#' + i.id + '-err'); if (e) e.remove();
       recount();
     }));
+    const consent = $('#consent');
+    // Enter (the phone keyboard's Next/Go key) moves to the next line instead of submitting half a form.
+    fields.forEach((input, idx) => input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      if (idx < fields.length - 1) { e.preventDefault(); fields[idx + 1].focus(); }
+      else if (consent && !consent.checked) { e.preventDefault(); consent.focus(); }
+    }));
+    // After a failed submit the page reloads at the top: jump to the first problem.
+    const firstBad = $('.line.bad input, .consent.bad input', reg);
+    if (firstBad) { firstBad.focus(); firstBad.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' }); }
+    if (consent) consent.addEventListener('change', () => {
+      const e = $('#consent-err'); if (e) e.remove();
+      consent.closest('.consent').classList.remove('bad'); recount();
+    });
     recount();
+    const submitBtn = $('button[type=submit]', reg);
     let sent = false;
+    // Back/forward cache can restore the page with the button still disabled.
+    addEventListener('pageshow', () => { sent = false; if (submitBtn) submitBtn.disabled = false; });
     reg.addEventListener('submit', (e) => {
-      if (sent || reduced) return;
-      e.preventDefault(); sent = true;
+      if (sent) { e.preventDefault(); return; } // ignore double clicks and repeated Enter
+      sent = true;
+      announce('Submitting your registration');
+      if (reduced) { if (submitBtn) setTimeout(() => { submitBtn.disabled = true; }); return; }
+      e.preventDefault();
       play('thunk'); play('modem', 1.1);
       setStatus('TRANSMIT'); $('.status').classList.add('sending'); $('.device').classList.add('sending');
-      $('button[type=submit]', reg.closest('.device') || document)?.classList.add('down');
+      if (submitBtn) { submitBtn.classList.add('down'); submitBtn.disabled = true; }
       setTimeout(() => reg.submit(), 1100);
     });
   }

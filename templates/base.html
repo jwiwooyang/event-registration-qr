@@ -5,16 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <title>{% block title %}{{ config.EVENT_NAME }}{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ asset('style.css') }}">
 </head>
 <body data-sound="{% block sound %}on{% endblock %}">
+  <a class="skip" href="#main">Skip to content</a>
   <nav class="nav">
-    <a class="brand" href="{{ url_for('index') }}"><i aria-hidden="true"></i>{{ config.EVENT_NAME }}</a>
+    <a class="brand" href="{{ url_for('index') }}" aria-label="{{ config.EVENT_NAME }} home"><i aria-hidden="true"></i><span class="brand-name">{{ config.EVENT_NAME }}</span></a>
     <div class="nav-links">
       {% if session.get('staff') %}
         <a href="{{ url_for('checkin') }}">Check-in</a>
         <a href="{{ url_for('admin') }}">Attendees</a>
-        <form method="post" action="{{ url_for('logout') }}"><button type="submit">Sign out</button></form>
+        <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Sign out</button></form>
       {% else %}
         <a href="{{ url_for('event') }}">Event</a>
         <a href="{{ url_for('register') }}">Register</a>
@@ -23,8 +24,11 @@
       {% endif %}
     </div>
   </nav>
+  <span id="main" tabindex="-1"></span>
+  <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
   {% block body %}{% endblock %}
-  <script src="{{ url_for('static', filename='device.js') }}"></script>
+  <script src="{{ asset('device.js') }}"></script>
+  <footer class="site-foot"><a href="{{ url_for('privacy') }}">Privacy</a></footer>
   {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -7,8 +7,10 @@
   <h1 class="page-title">Attendees</h1>
   <div style="margin-top:32px">
   {% call device(status=stats.checked_in ~ '/' ~ stats.total ~ ' IN') %}
+    {% if proxy_warning %}<p class="notice" role="alert"><b>Check your setup.</b> Requests are arriving through a proxy but <code>TRUST_PROXY</code> is not set, so every visitor looks like the same person to the rate limits. Set <code>TRUST_PROXY=1</code> and restart.</p>{% endif %}
+    {% if privacy_warning %}<p class="notice" role="alert"><b>Set a privacy contact.</b> The privacy notice has no contact address yet. Set <code>PRIVACY_CONTACT</code> (and <code>ORGANIZER_NAME</code>) so attendees know who to ask about their data.</p>{% endif %}
     <div class="stats">
-      <div class="stat"><b>{{ stats.total }}</b><span>Registered</span></div>
+      <div class="stat"><b>{{ stats.total }}{% if capacity %}<small>/{{ capacity }}</small>{% endif %}</b><span>Registered{% if capacity %} of capacity{% endif %}</span></div>
       <div class="stat"><b>{{ stats.checked_in }}</b><span>Checked in</span></div>
       <div class="stat"><b>{{ stats.total - stats.checked_in }}</b><span>Still expected</span></div>
     </div>
@@ -30,10 +32,11 @@
             <td class="sub">{{ r.ticket_id }}</td>
             <td>{% if r.email_status == 'failed' %}<span class="tagc bad">Failed</span>{% elif r.email_status == 'sent' %}<span class="tagc in">Sent</span>{% else %}<span class="tagc">{{ 'Saved' if r.email_status == 'saved' else 'Pending' }}</span>{% endif %}</td>
             <td>{% if r.checked_in_at %}<span class="tagc in">Checked in</span>{% else %}<span class="tagc">Expected</span>{% endif %}</td>
-            <td class="row-actions">
+            <td><div class="row-actions">
               <button class="key small" data-act="resend">Resend</button>
               {% if r.checked_in_at %}<button class="key small" data-act="undo">Undo</button>{% else %}<button class="key small primary" data-act="checkin">Check in</button>{% endif %}
-            </td>
+              <button class="key small" data-act="delete" aria-label="Delete {{ r.full_name }}">Delete</button>
+            </div></td>
           </tr>
         {% else %}
           <tr><td colspan="6" class="sub" style="text-align:center;padding:36px">&gt; NO REGISTRATIONS YET</td></tr>
@@ -41,25 +44,19 @@
         </tbody>
       </table>
     </div></div>
+
+    <h2 class="engraved" style="margin:22px 2px 10px;font-size:10px">Recent activity (UTC)</h2>
+    <div class="bezel"><div class="crt" style="cursor:default;font-size:13px">
+      {% for a in activity %}
+        <div class="act"><span class="sub">{{ a.at[5:16].replace('T', ' ') }}</span> <b>{{ a.action|upper }}</b> <span class="sub">{{ a.ticket_id or '' }}{% if a.detail %} · {{ a.detail }}{% endif %}</span></div>
+      {% else %}
+        <div class="sub">&gt; NOTHING YET</div>
+      {% endfor %}
+    </div></div>
   {% endcall %}
   </div>
 </main>
 {% endblock %}
 {% block scripts %}
-<script>
-  const tbl = document.getElementById('tbl');
-  document.getElementById('filter').addEventListener('input', (e) => {
-    const q = e.target.value.toLowerCase();
-    tbl.querySelectorAll('tbody tr[data-code]').forEach(r => r.hidden = !r.textContent.toLowerCase().includes(q));
-  });
-  tbl.addEventListener('click', async (e) => {
-    const b = e.target.closest('button[data-act]'); if (!b) return;
-    const code = b.closest('tr').dataset.code, act = b.dataset.act;
-    b.disabled = true;
-    const res = await fetch('/api/' + (act === 'resend' ? 'resend' : act === 'undo' ? 'undo' : 'checkin'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
-    if (act === 'resend') { b.textContent = res.ok ? 'Sent ✓' : 'Failed'; b.disabled = false; return; }
-    location.reload();
-  });
-</script>
+<script src="{{ asset('admin.js') }}"></script>
 {% endblock %}

@@ -24,6 +24,7 @@
         <div class="icon">&gt;_</div><h3>Ready to scan</h3><p>Point the camera at a ticket QR code.</p>
       </div></div>
     </div>
+    <p id="queue-note" class="engraved" style="margin:14px 2px 0;white-space:normal;line-height:1.6;color:#8a3b10" role="status" hidden></p>
     <div class="manual">
       <button class="key" id="cam-btn" type="button">Start camera</button>
       <form id="manual-form">
@@ -41,6 +42,6 @@
 <canvas id="canvas" hidden></canvas>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='vendor/jsQR.js') }}"></script>
-<script src="{{ url_for('static', filename='checkin.js') }}"></script>
+<script src="{{ asset('vendor/jsQR.js') }}"></script>
+<script src="{{ asset('checkin.js') }}"></script>
 {% endblock %}
