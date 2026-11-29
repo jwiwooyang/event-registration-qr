@@ -41,7 +41,7 @@ a { color: inherit; }
 .eyebrow::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(232,105,44,.18), 0 0 8px rgba(232,105,44,.8); animation: pulse 2.2s ease-in-out infinite; }
 h1 { margin: 0; font: 650 clamp(2.4rem, 5.6vw, 4.4rem)/1.02 var(--sans); letter-spacing: -.035em; text-wrap: balance; max-width: 15ch; }
 .lede { margin: 16px 0 0; max-width: 46ch; font-size: 17px; line-height: 1.55; color: rgba(34,31,27,.68); text-wrap: pretty; }
-.hero + .dev-wrap, .hero + .slots { margin-top: 44px; }
+.hero + .enter, .hero + .dev-wrap, .hero + .slots { margin-top: 44px; }
 .enter { animation: rise .7s cubic-bezier(.2,.7,.2,1) both; }
 .d1 { animation-delay: .06s; } .d2 { animation-delay: .1s; } .d3 { animation-delay: .14s; } .d4 { animation-delay: .22s; } .d5 { animation-delay: .28s; }
 
