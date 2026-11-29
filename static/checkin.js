@@ -2,7 +2,8 @@
   const $ = (id) => document.getElementById(id);
   const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
   const result = $('result'), manual = $('manual');
-  let stream = null, scanning = false, lastCode = '', lastAt = 0, syncing = false;
+  let stream = null, scanning = false, lastCode = '', lastAt = 0, syncing = false, lastOk = null;
+  const undoBtn = $('undo-last');
   manual.focus({ preventScroll: true }); // ready for a USB/Bluetooth barcode scanner
 
   const ICONS = { ok: '✓', duplicate: '!', invalid: '✕' };
@@ -83,12 +84,35 @@
     const d = await res.json().catch(() => null);
     if (!d) { show('invalid', 'Server error', 'Something went wrong. Try again.'); return; }
     updateStats(d);
+    lastOk = d.status === 'ok' ? { code, name: d.name } : null;
+    undoBtn.hidden = !lastOk;
+    if (lastOk) undoBtn.textContent = `Undo check-in for ${d.name}`;
     if (d.status === 'ok') show('ok', 'Checked in', `${d.name} · ${d.organization}`);
     else if (d.status === 'duplicate')
       show('duplicate', 'Already checked in', `${d.name} at ${new Date(d.checked_in_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
     else show('invalid', 'Ticket not found', `“${code.slice(0, 24)}” isn't a registered ticket.`);
     if (navigator.vibrate) navigator.vibrate(d.status === 'ok' ? 60 : [80, 60, 80]);
   }
+
+  // One tap to take back a scan that was a mistake (wrong person, double scan of the wrong ticket).
+  undoBtn.addEventListener('click', async () => {
+    if (!lastOk) return;
+    const { code, name } = lastOk;
+    undoBtn.disabled = true;
+    try {
+      const res = await fetch('/api/undo', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+      });
+      if (res.status === 401) { location.href = '/login?next=/checkin'; return; }
+      const d = await res.json();
+      if (!res.ok) { show('invalid', 'Could not undo', d.message || 'Try again.'); return; }
+      updateStats(d);
+      show('duplicate', 'Check-in undone', `${name} is back to expected.`);
+      lastOk = null; undoBtn.hidden = true;
+    } catch {
+      show('invalid', 'Network error', 'Could not undo. Try again.');
+    } finally { undoBtn.disabled = false; }
+  });
 
   window.addEventListener('online', sync);
   setInterval(sync, 15000);

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import device, icon with context %}
+{% from "_ui.html" import device, icon, line with context %}
 {% block title %}Register · {{ config.EVENT_NAME }}{% endblock %}
 {% block body %}
 <main class="wrap">
@@ -14,15 +14,6 @@
     <form id="reg" method="post" action="{{ url_for('register') }}" novalidate>
       <div class="bezel"><div class="crt">
         <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · REGISTRATION · READY.</div>
-        {% macro line(name, label, type, auto, ph, hint='next') %}
-        <label class="line {{ 'bad' if errors.get(name) }}" for="{{ name }}">
-          <span class="gt" aria-hidden="true">&gt;</span>
-          <span class="k">{{ label }}</span>
-          <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ form.get(name, '') }}" autocomplete="{{ auto }}" enterkeyhint="{{ hint }}" placeholder="{{ ph }}" required
-                 {% if errors.get(name) %}aria-invalid="true" aria-describedby="{{ name }}-err"{% endif %}>
-        </label>
-        {% if errors.get(name) %}<div class="crt-err" id="{{ name }}-err" role="alert">! {{ errors[name] }}</div>{% endif %}
-        {% endmacro %}
         {{ line('full_name', 'Name', 'text', 'name', 'Your full name') }}
         {{ line('email', 'Email', 'email', 'email', 'you@example.com') }}
         {{ line('organization', 'Organization', 'text', 'organization', 'Company, school or group') }}

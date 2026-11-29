@@ -475,14 +475,15 @@ def create_app(overrides: dict | None = None) -> Flask:
         errors = {"_form": "Registration is full."} if is_full() else {}
         return render_template("register.html", form={}, errors=errors)
 
-    @app.post("/register")
-    def register():
-        form = {k: (request.form.get(k) or "").strip()
-                for k in ("full_name", "email", "organization", "phone")}
+    FORM_FIELDS = ("full_name", "email", "organization", "phone")
+
+    def read_form() -> dict:
+        form = {k: (request.form.get(k) or "").strip() for k in FORM_FIELDS}
         form["consent"] = "on" if request.form.get("consent") == "on" else ""
+        return form
+
+    def validate_form(form: dict, consent_message: str) -> dict:
         errors: dict[str, str] = {}
-        if request.form.get("website"):  # honeypot
-            abort(400)
         if len(form["full_name"]) < 2:
             errors["full_name"] = "Please enter your full name."
         if not EMAIL_RE.match(form["email"]):
@@ -492,35 +493,49 @@ def create_app(overrides: dict | None = None) -> Flask:
         if not PHONE_RE.match(form["phone"]):
             errors["phone"] = "Please enter a valid phone number."
         if not form["consent"]:
-            errors["consent"] = "Please accept the privacy notice to register."
+            errors["consent"] = consent_message
         for k, limit in (("full_name", 120), ("email", 200), ("organization", 160)):
             if len(form[k]) > limit:
                 errors[k] = "That's a little too long."
+        return errors
 
+    def insert_attendee(form: dict, *, checked_in: bool = False) -> tuple[str | None, dict]:
+        """Create one attendee (optionally already checked in). Returns (ticket_id, errors)."""
+        errors: dict[str, str] = {}
+        ticket_id = "TKT-" + secrets.token_hex(6).upper()
+        cap = app.config["CAPACITY"] or 10**9
+        stamp = now()
+        try:
+            with db() as con:
+                # Single statement, so the capacity check and the insert cannot race.
+                added = con.execute(
+                    "INSERT INTO attendees (ticket_id, full_name, email, organization, phone, created_at,"
+                    " consent_at, consent_version, checked_in_at)"
+                    " SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM attendees) < ?",
+                    (ticket_id, form["full_name"], form["email"], form["organization"], form["phone"],
+                     stamp, stamp, PRIVACY_VERSION, stamp if checked_in else None, cap)).rowcount
+            if not added:
+                errors["_form"] = "Registration is full."
+        except sqlite3.IntegrityError:
+            errors["email"] = "This email is already registered. Check your inbox for your ticket."
+        return (None if errors else ticket_id), errors
+
+    @app.post("/register")
+    def register():
+        form = read_form()
+        if request.form.get("website"):  # honeypot
+            abort(400)
+        errors = validate_form(form, "Please accept the privacy notice to register.")
         ip = request.remote_addr or "?"
         if not errors:
             wait = limiter.wait_seconds(("reg", ip), app.config["REGISTER_LIMIT"], 3600)
             if wait:
                 errors["_form"] = f"Too many registrations from this connection. Try again in {ceil(wait / 60)} min."
+        ticket_id = None
         if not errors:
-            ticket_id = "TKT-" + secrets.token_hex(6).upper()
-            cap = app.config["CAPACITY"] or 10**9
-            try:
-                with db() as con:
-                    # Single statement, so the capacity check and the insert cannot race.
-                    added = con.execute(
-                        "INSERT INTO attendees (ticket_id, full_name, email, organization, phone, created_at,"
-                        " consent_at, consent_version)"
-                        " SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM attendees) < ?",
-                        (ticket_id, form["full_name"], form["email"], form["organization"],
-                         form["phone"], now(), now(), PRIVACY_VERSION, cap)).rowcount
-                if not added:
-                    errors["_form"] = "Registration is full."
-            except sqlite3.IntegrityError:
-                errors["email"] = "This email is already registered. Check your inbox for your ticket."
-            else:
-                if added:
-                    limiter.add(("reg", ip), 3600)
+            ticket_id, errors = insert_attendee(form)
+            if ticket_id:
+                limiter.add(("reg", ip), 3600)
         if errors:
             code = 429 if "Too many" in errors.get("_form", "") else 409 if "_form" in errors else 422
             return render_template("register.html", form=form, errors=errors), code
@@ -529,6 +544,28 @@ def create_app(overrides: dict | None = None) -> Flask:
         audit("register", ticket_id, staff=False)
         send_ticket_email(a)
         return redirect(url_for("ticket", ticket_id=ticket_id))
+
+    @app.route("/walkin", methods=["GET", "POST"])
+    @staff_required
+    def walkin():
+        """Register someone at the door and check them in straight away."""
+        form, errors = {}, {}
+        if request.method == "POST":
+            check_csrf()
+            form = read_form()
+            errors = validate_form(form, "Confirm the attendee has seen the privacy notice.")
+            if not errors:
+                ticket_id, errors = insert_attendee(form, checked_in=True)
+                if ticket_id:
+                    a = db().execute("SELECT * FROM attendees WHERE ticket_id=?", (ticket_id,)).fetchone()
+                    audit("walkin", ticket_id)
+                    send_ticket_email(a)
+                    return redirect(url_for("walkin", done=ticket_id))
+            return render_template("walkin.html", form=form, errors=errors, done=None), (409 if "_form" in errors else 422)
+        done = None
+        if request.args.get("done"):
+            done = db().execute("SELECT * FROM attendees WHERE ticket_id=?", (request.args["done"],)).fetchone()
+        return render_template("walkin.html", form=form, errors=errors, done=done)
 
     @app.route("/resend", methods=["GET", "POST"])
     def resend_public():

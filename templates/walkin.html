@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_ui.html" import device, icon, line with context %}
+{% block title %}Walk-in · {{ config.EVENT_NAME }}{% endblock %}
+{% block sound %}off{% endblock %}
+{% block body %}
+<main class="wrap">
+  <h1 class="page-title">Walk-in</h1>
+  <div style="margin-top:32px;max-width:640px;margin-inline:auto">
+  {% if done %}
+    {% call device(status='CHECKED IN') %}
+      <div class="bezel"><div class="crt" style="cursor:default">
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · WALK-IN · DONE.</div>
+        <div role="status">&gt; {{ done.full_name }}</div>
+        <div style="opacity:.75">&gt; {{ done.organization }}</div>
+        <div style="opacity:.75;margin-top:8px;font-size:14px">&gt; CHECKED IN · TICKET EMAILED TO {{ done.email|upper }}</div>
+        <div class="roll" aria-hidden="true"></div>
+      </div></div>
+      <div class="plate" style="max-width:280px;margin-inline:auto"><img src="{{ url_for('ticket_qr', ticket_id=done.ticket_id) }}" alt="Ticket QR code for {{ done.ticket_id }}" width="260" height="260"></div>
+      <div class="ticket-id" style="text-align:center">{{ done.ticket_id }}</div>
+      <div class="controls">
+        <a class="key" href="{{ url_for('checkin') }}">Back to scanner</a>
+        <a class="key primary" href="{{ url_for('walkin') }}">Register another {{ icon('enter') }}</a>
+      </div>
+    {% endcall %}
+  {% else %}
+    {% call device(status='INPUT 0/4') %}
+      <form id="reg" data-instant method="post" action="{{ url_for('walkin') }}" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="bezel"><div class="crt">
+          <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · WALK-IN · READY.</div>
+          {{ line('full_name', 'Name', 'text', 'off', 'Full name') }}
+          {{ line('email', 'Email', 'email', 'off', 'Ticket is emailed here') }}
+          {{ line('organization', 'Organization', 'text', 'off', 'Company, school or group') }}
+          {{ line('phone', 'Phone', 'tel', 'off', 'Mobile number', 'go') }}
+          {% if errors.get('_form') %}<div class="crt-err" role="alert" style="margin-top:8px">! {{ errors['_form'] }}</div>{% endif %}
+          <div class="consent {{ 'bad' if errors.get('consent') }}">
+            <input type="checkbox" id="consent" name="consent" value="on" aria-required="true" {{ 'checked' if form.get('consent') }}
+                   {% if errors.get('consent') %}aria-invalid="true" aria-describedby="consent-err"{% endif %}>
+            <label for="consent">Attendee has read the <a href="{{ url_for('privacy') }}" target="_blank" rel="noopener">privacy notice</a></label>
+          </div>
+          {% if errors.get('consent') %}<div class="crt-err" id="consent-err" role="alert">! {{ errors['consent'] }}</div>{% endif %}
+          <div class="roll" aria-hidden="true"></div>
+        </div></div>
+        <div class="controls">
+          <a class="key" href="{{ url_for('checkin') }}">Back</a>
+          <div class="send">
+            <span class="engraved"><i class="led-dot"></i>Checked in on save</span>
+            <button class="key primary" type="submit">Register + check in {{ icon('enter') }}</button>
+          </div>
+        </div>
+      </form>
+    {% endcall %}
+  {% endif %}
+  </div>
+</main>
+{% endblock %}

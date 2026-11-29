@@ -560,3 +560,67 @@ def test_purge_dry_run_then_delete_removes_everything_for_old_attendees(app, cli
     con = sqlite3.connect(app.config["DB_PATH"])
     assert con.execute("SELECT COUNT(*) FROM audit WHERE ticket_id=?", (old,)).fetchone()[0] == 0
     assert con.execute("SELECT detail FROM audit WHERE action='purge'").fetchone()
+
+
+# Round 5: walk-in registration ---------------------------------------------------------------
+def walkin(staff_client, **over):
+    html = staff_client.get("/walkin").get_data(as_text=True)
+    token = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    return staff_client.post("/walkin", data={**GOOD, "csrf_token": token, **over})
+
+
+def test_walkin_needs_staff_sign_in(client):
+    assert client.get("/walkin").status_code == 302
+    assert client.post("/walkin", data=GOOD).status_code == 302
+
+
+def test_walkin_registers_checks_in_and_emails(app, staff):
+    r = walkin(staff)
+    assert r.status_code == 302 and "/walkin?done=TKT-" in r.headers["Location"]
+    (row,) = rows(app)
+    assert row["checked_in_at"] and row["consent_at"] and row["email_status"] == "saved"
+    assert (app.config["DATA_DIR"] / "outbox" / f"{row['ticket_id']}.eml").exists()
+    con = sqlite3.connect(app.config["DB_PATH"])
+    assert [r[0] for r in con.execute("SELECT action FROM audit ORDER BY id")] == ["walkin"]
+    done = staff.get(r.headers["Location"]).get_data(as_text=True)
+    assert row["ticket_id"] in done and "Jane Appleseed" in done and f"/ticket/{row['ticket_id']}/qr.png" in done
+
+
+def test_scanning_a_walkin_ticket_later_is_reported_as_already_in(app, staff):
+    walkin(staff)
+    code = rows(app)[0]["ticket_id"]
+    r = staff.post("/api/checkin", json={"code": code})
+    assert r.status_code == 409 and r.json["status"] == "duplicate"
+
+
+def test_walkin_requires_the_privacy_confirmation(app, staff):
+    r = walkin(staff, consent="")
+    assert r.status_code == 422 and b"has seen the privacy notice" in r.data and rows(app) == []
+
+
+def test_walkin_rejects_duplicate_email_and_bad_input(app, staff):
+    walkin(staff)
+    dup = walkin(staff)
+    assert dup.status_code == 422 and b"already registered" in dup.data and len(rows(app)) == 1
+    assert walkin(staff, email="nope", full_name="x").status_code == 422
+
+
+def test_walkin_respects_capacity(tmp_path):
+    app = create_app({"DATA_DIR": tmp_path, "STAFF_PIN": "123456", "CAPACITY": 1})
+    c = app.test_client(); login(c)
+    assert walkin(c).status_code == 302
+    full = walkin(c, email="b@example.com")
+    assert full.status_code == 409 and b"Registration is full" in full.data
+
+
+def test_walkin_requires_a_csrf_token(app, staff):
+    assert staff.post("/walkin", data=GOOD).status_code == 400 and rows(app) == []
+
+
+def test_scanner_page_offers_walkin_and_undo(staff):
+    html = staff.get("/checkin").get_data(as_text=True)
+    assert 'href="/walkin"' in html and 'id="undo-last"' in html
+
+
+def test_walkin_form_submits_without_the_transmit_delay(staff):
+    assert "data-instant" in staff.get("/walkin").get_data(as_text=True)

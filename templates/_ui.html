@@ -14,6 +14,17 @@
 </svg>
 {%- endmacro %}
 
+{# One labelled line on the CRT. Reads `form` and `errors` from the page that imports it. #}
+{% macro line(name, label, type, auto, ph, hint='next') -%}
+<label class="line {{ 'bad' if errors.get(name) }}" for="{{ name }}">
+  <span class="gt" aria-hidden="true">&gt;</span>
+  <span class="k">{{ label }}</span>
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ form.get(name, '') }}" autocomplete="{{ auto }}" enterkeyhint="{{ hint }}" placeholder="{{ ph }}" required
+         {% if errors.get(name) %}aria-invalid="true" aria-describedby="{{ name }}-err"{% endif %}>
+</label>
+{% if errors.get(name) %}<div class="crt-err" id="{{ name }}-err" role="alert">! {{ errors[name] }}</div>{% endif %}
+{%- endmacro %}
+
 {% macro coin(name, color) -%}
 <span class="coin" style="--c:{{ color }}"><span class="coin-face">{{ icon(name) }}</span></span>
 {%- endmacro %}

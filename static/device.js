@@ -207,7 +207,7 @@
       if (sent) { e.preventDefault(); return; } // ignore double clicks and repeated Enter
       sent = true;
       announce('Submitting your registration');
-      if (reduced) { if (submitBtn) setTimeout(() => { submitBtn.disabled = true; }); return; }
+      if (reduced || 'instant' in reg.dataset) { if (submitBtn) setTimeout(() => { submitBtn.disabled = true; }); return; }
       e.preventDefault();
       play('thunk'); play('modem', 1.1);
       setStatus('TRANSMIT'); $('.status').classList.add('sending'); $('.device').classList.add('sending');

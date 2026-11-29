@@ -20,13 +20,17 @@
           <div class="off" id="off">Camera is off.<br>Press START CAMERA to scan tickets.</div>
         </div>
       </div>
-      <div class="bezel" style="display:flex"><div class="crt result" id="result" aria-live="polite" style="flex:1">
-        <div class="icon">&gt;_</div><h3>Ready to scan</h3><p>Point the camera at a ticket QR code.</p>
-      </div></div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="bezel" style="display:flex;flex:1"><div class="crt result" id="result" aria-live="polite" style="flex:1">
+          <div class="icon">&gt;_</div><h3>Ready to scan</h3><p>Point the camera at a ticket QR code.</p>
+        </div></div>
+        <button class="key small" id="undo-last" type="button" hidden>Undo last check-in</button>
+      </div>
     </div>
     <p id="queue-note" class="engraved" style="margin:14px 2px 0;white-space:normal;line-height:1.6;color:#8a3b10" role="status" hidden></p>
     <div class="manual">
       <button class="key" id="cam-btn" type="button">Start camera</button>
+      <a class="key" href="{{ url_for('walkin') }}">Walk-in</a>
       <form id="manual-form">
         <div class="bezel"><div class="crt">
           <label class="sr-only" for="manual">Ticket code</label>

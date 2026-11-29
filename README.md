@@ -25,7 +25,8 @@ python app.py                 # http://localhost:8000
 | Event view (date, venue, schedule…) | `/event` | public |
 | Ticket (shown after registering) | `/ticket/<id>` | attendee |
 | Resend my ticket | `/resend` | attendee |
-| Scanner | `/checkin` | staff (PIN) |
+| Scanner (with Undo last check-in) | `/checkin` | staff (PIN) |
+| Walk-in registration (registers and checks in at the door) | `/walkin` | staff (PIN) |
 | Attendees dashboard | `/admin` | staff (PIN) |
 
 The staff PIN is `STAFF_PIN` in `.env`. If unset, a random 6-digit PIN is printed in the terminal at startup.
