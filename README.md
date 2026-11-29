@@ -40,6 +40,8 @@ The staff PIN is `STAFF_PIN` in `.env`. If unset, a random 6-digit PIN is printe
 ## Deploying
 
 - Set `PUBLIC_URL` (e.g. `https://events.example.com`) so ticket links in emails point at your site, and `TRUST_PROXY=1` if a reverse proxy sits in front. With an `https://` `PUBLIC_URL` the session cookie is marked `Secure`.
+- Start with `gunicorn app:app` (config in `gunicorn.conf.py`: one worker, four threads, `PORT`). A `Procfile` is included. Use one worker on purpose: the rate limits, email retries and backups live in the process.
+- Before going live run `flask --app app doctor` (checks your configuration and warns about test data), `flask --app app test-email you@inbox` (sends a sample ticket) and `python scripts/smoke_test.py https://your-site` (the full attendee and staff journey). See [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md).
 - Set `STAFF_PIN`. If you don't, a PIN is generated once and kept in `data/staff_pin`, so every worker and restart uses the same one.
 - `CAPACITY` caps registrations (0 = unlimited). Emails are sent in the background when SMTP is configured; the attendee's ticket page is shown immediately and staff can see delivery status.
 - Limits (per client IP, in memory per process): 5 wrong PINs per 15 minutes and 20 registrations per hour (`LOGIN_LIMIT`, `REGISTER_LIMIT`). A device that has signed in with the right PIN before carries a signed "staff device" cookie (30 days) and gets a 4x wider login limit, so strangers on the same Wi-Fi can't lock your staff out. Restarting the server clears all lockouts.
