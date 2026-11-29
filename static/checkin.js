@@ -10,7 +10,7 @@
   function show(kind, title, line) {
     result.className = 'crt result ' + kind;
     result.innerHTML = '';
-    const icon = Object.assign(document.createElement('div'), { className: 'icon', textContent: ICONS[kind] || '⌁' });
+    const icon = Object.assign(document.createElement('div'), { className: 'icon', textContent: ICONS[kind] || '>_' });
     const h = Object.assign(document.createElement('h3'), { textContent: title });
     const p = Object.assign(document.createElement('p'), { textContent: line });
     result.append(icon, h, p);

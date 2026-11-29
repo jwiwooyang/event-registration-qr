@@ -3,7 +3,7 @@
 {% block body %}
 <main class="wrap">
   <header class="hero">
-    <div class="eyebrow enter">Event terminal · registration open</div>
+    <div class="eyebrow enter">Registration open</div>
     <h1 class="enter d1">{{ config.EVENT_NAME }}</h1>
     <p class="lede enter d2">{{ config.EVENT_DATE }}<br>{{ config.EVENT_LOCATION }}</p>
   </header>
@@ -12,11 +12,11 @@
   {% call device(status='READY') %}
     <form id="prompt-form" method="get" action="{{ url_for('register') }}">
       <div class="bezel"><div class="crt">
-        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · REGISTRATION OPEN · READY.</div>
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · REGISTRATION · READY.</div>
         <div class="prompt">
           <span class="gt" aria-hidden="true">&gt;</span>
           <div class="field-wrap">
-            <div class="ghost" aria-hidden="true" data-ghost='["Register me for the summit", "What is the schedule?", "Where is the venue?", "How much is a ticket?"]'></div>
+            <div class="ghost" aria-hidden="true" data-ghost='["Register me for the event", "What are the event details?", "Where is the venue?", "How much is a ticket?"]'></div>
             <textarea id="prompt" aria-label="What would you like to do?" rows="2" autocomplete="off" spellcheck="false"></textarea>
           </div>
         </div>
@@ -24,7 +24,7 @@
       </div></div>
       <div class="controls">
         <div class="left-ctl">
-          <span class="engraved">Quick keys F1–F4</span>
+          <span class="engraved dim">F1–F4 quick keys</span>
         </div>
         <div class="send">
           <span class="engraved"><i class="led-dot"></i>Transmit</span>
@@ -36,8 +36,8 @@
   </div>
 
   <div class="suggest enter d4">
-    <button type="button" class="key small sug" data-text="Register me for the summit"><span class="fn" aria-hidden="true">F1</span>Register</button>
-    <button type="button" class="key small sug" data-text="What is the schedule?"><span class="fn" aria-hidden="true">F2</span>See the schedule</button>
+    <button type="button" class="key small sug" data-text="Register me for the event"><span class="fn" aria-hidden="true">F1</span>Register</button>
+    <button type="button" class="key small sug" data-text="What are the event details?"><span class="fn" aria-hidden="true">F2</span>Event details</button>
     <button type="button" class="key small sug" data-text="Where is the venue?"><span class="fn" aria-hidden="true">F3</span>Find the venue</button>
     <button type="button" class="key small sug" data-text="How much is a ticket?"><span class="fn" aria-hidden="true">F4</span>Tickets</button>
   </div>

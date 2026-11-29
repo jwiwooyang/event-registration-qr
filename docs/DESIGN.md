@@ -60,7 +60,7 @@ Success = phosphor green `#5BD46A`, duplicate = amber `#FFB23E`, error = `#FF5A4
 | **Eyebrow pill** | Mono 600 11px, uppercase, tracking 0.16em, pulsing accent dot |
 | **Engraved label** | Mono 700 **9px**, uppercase, tracking 0.18em, with a 1px light "emboss" shadow |
 | **Screen text** | Mono 500 18px / 1.5 (mobile 16px), phosphor colour, 3-layer glow `0 0 1px / 8px / 18px` |
-| **Screen header line** | Mono 500 11px, tracking 0.12em, 55% opacity, e.g. `CLEF AI-1 · CLEVER · READY.` |
+| **Screen header line** | Mono 500 11px, tracking 0.12em, 55% opacity, e.g. `EVENT · REGISTRATION · READY.` |
 | **Key caption** | Sans 800 13px, tracking 0.08em, uppercase for primary; sans 600 13px for secondary |
 
 Stacks: `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif` and `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`. No web fonts to load.
@@ -108,9 +108,9 @@ Entrance: fade + 14px rise, 0.7s `cubic-bezier(.2,.7,.2,1)`, staggered 0 / 0.06 
 
 ### 6.1 Prompt (landing)
 The component almost as-is: it is the first screen.
-- Eyebrow: `EVENT TERMINAL · REGISTRATION OPEN`
-- Headline: the event name (`Horizon Summit 2027`), sub-line with date and venue.
-- **Screen** types prompts like `Register me for the summit`, `What's the schedule?`, `Where is the venue?`
+- Eyebrow: `REGISTRATION OPEN`
+- Headline: the event name (`Your Event Name`), sub-line with date and venue.
+- **Screen** types prompts like `Register me for the event`, `What's the schedule?`, `Where is the venue?`
 - **Suggestion keys:** `Register`, `See the schedule`, `Find the venue`, `My ticket`. `Register` goes to Booking; the others to Event view / Ticket lookup.
 - Primary key `SEND` is relabelled `START`. Free text is not sent to an AI; it is matched to the four intents, falling back to Booking.
 - Hint line: `↵ start · F1–F4 shortcuts`.
@@ -143,7 +143,7 @@ Information page. Uses the **coin and pillar** inspiration rather than the chass
 ### 6.4 Ticket
 A **plastic hardware tag**, taller than wide, in the same chassis materials.
 - Top strip: brand mark, `ADMIT ONE`, power LED (green once checked in).
-- **Screen:** attendee name, organisation, ticket ID in mono (`TKT-18545DF790E4`) and header line `TRANSMISSION OK · 143 BYTES`.
+- **Screen:** attendee name, organisation, ticket ID in mono (`TKT-18545DF790E4`) and header line `REGISTERED · 2027-03-20`.
 - **QR on a white plate** set into the bezel (recessed 2px, 6px white quiet zone; QR itself stays black-on-white at full contrast for scanners). Never apply glow, scan-lines or tint over the QR.
 - Dashed perforation (existing 2px dashed line) separates the stub: date, venue.
 - Keys: `SAVE QR` (download) and `RESEND EMAIL`.

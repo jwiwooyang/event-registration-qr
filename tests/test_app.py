@@ -141,10 +141,19 @@ def test_public_pages_render(client, path):
     assert r.status_code == 200 and b"device" in r.data
 
 
-def test_event_view_lists_all_items(client):
+def test_event_view_shows_config_and_only_filled_items(client):
     html = client.get("/event").get_data(as_text=True)
-    for key in ("date", "venue", "schedule", "speakers", "tickets", "sponsors"):
+    for key in ("date", "venue", "tickets"):
         assert f'id="panel-{key}"' in html
+    assert 'id="panel-schedule"' not in html  # empty in event.json, so hidden
+
+
+def test_event_json_rows_appear_when_filled(tmp_path, monkeypatch):
+    f = tmp_path / "event.json"
+    f.write_text('{"items":[{"key":"schedule","label":"Schedule","icon":"clock","color":"#16A34A","title":"Schedule","rows":[["09:00","Opening"]]}]}')
+    monkeypatch.setenv("EVENT_FILE", str(f))
+    html = create_app({"DATA_DIR": tmp_path / "d", "STAFF_PIN": "1"}).test_client().get("/event").get_data(as_text=True)
+    assert 'id="panel-schedule"' in html and "Opening" in html
 
 
 def test_ticket_page_shows_qr_and_id(app, client):

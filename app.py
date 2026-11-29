@@ -55,9 +55,9 @@ def create_app(overrides: dict | None = None) -> Flask:
     data_dir = Path(os.getenv("DATA_DIR", Path(__file__).parent / "data"))
     app.config.update(
         DATA_DIR=data_dir,
-        EVENT_NAME=os.getenv("EVENT_NAME", "Horizon Summit 2027"),
-        EVENT_DATE=os.getenv("EVENT_DATE", "Saturday, March 20, 2027 · 9:00 AM"),
-        EVENT_LOCATION=os.getenv("EVENT_LOCATION", "Moscone Center, San Francisco"),
+        EVENT_NAME=os.getenv("EVENT_NAME", "Event Registration"),
+        EVENT_DATE=os.getenv("EVENT_DATE", "Date to be announced"),
+        EVENT_LOCATION=os.getenv("EVENT_LOCATION", "Venue to be announced"),
         STAFF_PIN=os.getenv("STAFF_PIN", ""),
         SMTP_HOST=os.getenv("SMTP_HOST", ""),
         SMTP_PORT=int(os.getenv("SMTP_PORT", "587")),
@@ -183,10 +183,15 @@ def create_app(overrides: dict | None = None) -> Flask:
     @app.get("/event")
     def event():
         try:
-            items = json.loads(event_file.read_text())["items"]
+            extra = json.loads(event_file.read_text())["items"]
         except (OSError, ValueError, KeyError):
             log.exception("Could not read %s", event_file)
-            items = []
+            extra = []
+        # Date and venue always come from the config; other items appear once they have content.
+        items = [
+            {"key": "date", "label": "Date", "icon": "calendar", "color": "#F29A2E", "title": app.config["EVENT_DATE"], "rows": []},
+            {"key": "venue", "label": "Venue", "icon": "map-pin", "color": "#1D5FE0", "title": app.config["EVENT_LOCATION"], "rows": []},
+        ] + [i for i in extra if i.get("rows")]
         return render_template("event.html", items=items)
 
     @app.get("/register")

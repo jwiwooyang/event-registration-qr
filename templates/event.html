@@ -4,7 +4,6 @@
 {% block body %}
 <main class="wrap wide">
   <header class="hero">
-    <div class="eyebrow enter">Event view</div>
     <h1 class="enter d1">{{ config.EVENT_NAME }}</h1>
     <p class="lede enter d2">{{ config.EVENT_DATE }}<br>{{ config.EVENT_LOCATION }}</p>
   </header>
@@ -20,7 +19,7 @@
   <div class="enter d4" style="max-width:760px;margin:12px auto 0">
   {% call device(status='ITEM 1/' ~ items|length) %}
     <div class="bezel"><div class="crt" style="min-height:230px">
-      <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · EVENT INFO · READY.</div>
+      <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · EVENT INFO · READY.</div>
       {% for it in items %}
       <section class="panel" role="tabpanel" id="panel-{{ it.key }}" aria-labelledby="tab-{{ it.key }}" {{ 'hidden' if not loop.first }} tabindex="0">
         <h2>{{ it.title }}</h2>

@@ -9,7 +9,7 @@
   {% call device(status='LOCKED', narrow=true) %}
     <form method="post" autocomplete="off">
       <div class="bezel"><div class="crt">
-        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · STAFF · LOCKED.</div>
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · STAFF · LOCKED.</div>
         <label class="line {{ 'bad' if error }}" for="pin">
           <span class="gt" aria-hidden="true">&gt;</span><span class="k">PIN</span>
           <input id="pin" name="pin" type="password" inputmode="numeric" autofocus required {% if error %}aria-invalid="true" aria-describedby="pin-err"{% endif %}>

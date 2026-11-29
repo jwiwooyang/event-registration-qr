@@ -4,16 +4,15 @@
 {% block body %}
 <main class="wrap">
   <header class="hero">
-    <div class="eyebrow enter">Booking · 4 fields</div>
     <h1 class="enter d1">Reserve your spot.</h1>
-    <p class="lede enter d2">Your ticket arrives by email in seconds.</p>
+    <p class="lede enter d2">We email your QR ticket as soon as you register.</p>
   </header>
 
   <div class="enter d3">
   {% call device(status='INPUT 0/4') %}
     <form id="reg" method="post" action="{{ url_for('register') }}" novalidate>
       <div class="bezel"><div class="crt">
-        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} EVT-1 · REGISTRATION · READY.</div>
+        <div class="crt-head" aria-hidden="true">{{ config.BRAND }} · REGISTRATION · READY.</div>
         {% macro line(name, label, type, auto, ph) %}
         <label class="line {{ 'bad' if errors.get(name) }}" for="{{ name }}">
           <span class="gt" aria-hidden="true">&gt;</span>
@@ -23,15 +22,15 @@
         </label>
         {% if errors.get(name) %}<div class="crt-err" id="{{ name }}-err" role="alert">! {{ errors[name] }}</div>{% endif %}
         {% endmacro %}
-        {{ line('full_name', 'Name', 'text', 'name', 'Jane Appleseed') }}
-        {{ line('email', 'Email', 'email', 'email', 'jane@example.com') }}
-        {{ line('organization', 'Organization', 'text', 'organization', 'Acme Inc.') }}
-        {{ line('phone', 'Phone', 'tel', 'tel', '+1 415 555 0123') }}
+        {{ line('full_name', 'Name', 'text', 'name', 'Your full name') }}
+        {{ line('email', 'Email', 'email', 'email', 'you@example.com') }}
+        {{ line('organization', 'Organization', 'text', 'organization', 'Company, school or group') }}
+        {{ line('phone', 'Phone', 'tel', 'tel', 'Mobile number') }}
         <div class="sr-only" aria-hidden="true" style="position:absolute;left:-9999px"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
         <div class="roll" aria-hidden="true"></div>
       </div></div>
       <div class="controls">
-        <div class="left-ctl"><span class="engraved dim">We only use your details for this event</span></div>
+        <div class="left-ctl"></div>
         <div class="send">
           <span class="engraved"><i class="led-dot"></i>Transmit</span>
           <button class="key primary" type="submit">Register {{ icon('enter') }}</button>
@@ -40,6 +39,5 @@
     </form>
   {% endcall %}
   </div>
-  <p class="hint enter d5"><span>tab next line</span> &nbsp;·&nbsp; <span>&#8629; on last line to register</span></p>
 </main>
 {% endblock %}

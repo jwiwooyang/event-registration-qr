@@ -23,7 +23,7 @@
 <div class="dev-wrap {{ extra }}"><div class="device {{ 'narrow' if narrow }}">
   {% for p in ['tl', 'tr', 'bl', 'br'] %}<span class="screw {{ p }}" aria-hidden="true"><i></i></span>{% endfor %}
   <div class="strip">
-    <div class="brandmark"><span class="bars" aria-hidden="true"><i></i><i></i></span><b>{{ config.BRAND }}</b><span class="engraved tag">EVT-1</span></div>
+    <div class="brandmark"><span class="bars" aria-hidden="true"><i></i><i></i></span><b>{{ config.BRAND }}</b></div>
     <div class="status" role="status" aria-live="polite">
       <span class="st-text">{{ status }}</span>
       <span class="vu" aria-hidden="true">{% for i in range(10) %}<i></i>{% endfor %}</span>
