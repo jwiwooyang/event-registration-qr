@@ -40,7 +40,7 @@ The staff PIN is `STAFF_PIN` in `.env`. If unset, a random 6-digit PIN is printe
 ## Deploying
 
 - Set `PUBLIC_URL` (e.g. `https://events.example.com`) so ticket links in emails point at your site, and `TRUST_PROXY=1` if a reverse proxy sits in front. With an `https://` `PUBLIC_URL` the session cookie is marked `Secure`.
-- **Hosting:** see [docs/DEPLOY.md](docs/DEPLOY.md) (a ready-made Render blueprint, and what any other host needs). Vercel is not suitable because the app needs a persistent disk.
+- **Hosting:** see [docs/DEPLOY.md](docs/DEPLOY.md) (a ready-made Render blueprint, and what any other host needs), or [docs/DEPLOY_FREE.md](docs/DEPLOY_FREE.md) for a free Oracle Cloud server. Vercel is not suitable because the app needs a persistent disk.
 - Start with `gunicorn app:app` (config in `gunicorn.conf.py`: one worker, four threads, `PORT`). A `Procfile` is included. Use one worker on purpose: the rate limits, email retries and backups live in the process.
 - Before going live run `flask --app app doctor` (checks your configuration and warns about test data), `flask --app app test-email you@inbox` (sends a sample ticket) and `python scripts/smoke_test.py https://your-site` (the full attendee and staff journey). See [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md).
 - Set `STAFF_PIN`. If you don't, a PIN is generated once and kept in `data/staff_pin`, so every worker and restart uses the same one.

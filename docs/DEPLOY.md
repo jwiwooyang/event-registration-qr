@@ -42,6 +42,10 @@ Add the domain under the service's **Settings > Custom Domains**, follow Render'
 - To start with a clean database, do not carry test data over: use a fresh disk or delete `/var/data/event.db` before real registrations begin.
 - Pushes to the connected branch redeploy automatically. Turn auto-deploy off in the service settings if you want to control the timing.
 
+## Free: Oracle Cloud
+
+If you do not want to pay, [DEPLOY_FREE.md](DEPLOY_FREE.md) walks through Oracle's Always Free server (a real server with a disk, so it takes longer to set up than Render).
+
 ## Other hosts
 
 Any host works if it gives you: a persistent disk or volume, one always-on instance, HTTPS, and outgoing SMTP. Set these and run the same way:
