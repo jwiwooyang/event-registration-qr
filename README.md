@@ -1,6 +1,6 @@
 # Event Registration + QR Ticketing
 
-A small, self-hosted system for running an event, styled as an 80s hardware terminal (see [docs/DESIGN.md](docs/DESIGN.md)):
+A small, self-hosted system for running an event, styled as an 80s hardware terminal (see [docs/DESIGN.md](docs/DESIGN.md)). **Full reference: [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md).**
 
 1. **Register** – a web form (a four-line CRT screen) collects Full Name, Email, Organization and Contact Number into SQLite.
 2. **Generate** – every new registration gets a unique ticket ID and a QR code PNG (`data/qrcodes/`).
