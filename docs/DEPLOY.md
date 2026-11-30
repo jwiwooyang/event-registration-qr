@@ -46,6 +46,10 @@ Add the domain under the service's **Settings > Custom Domains**, follow Render'
 
 If you do not want to pay, [DEPLOY_FREE.md](DEPLOY_FREE.md) walks through Oracle's Always Free server (a real server with a disk, so it takes longer to set up than Render).
 
+## No card at all: your own computer
+
+If you cannot pay or get a card, [DEPLOY_LAPTOP.md](DEPLOY_LAPTOP.md) runs the app on your computer behind a free ngrok tunnel. Fine for a small event; the site is only up while the computer is on.
+
 ## Other hosts
 
 Any host works if it gives you: a persistent disk or volume, one always-on instance, HTTPS, and outgoing SMTP. Set these and run the same way:
