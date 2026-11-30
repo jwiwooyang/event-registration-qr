@@ -41,11 +41,12 @@ Extras for staff: walk-in registration at the door, undo last check-in, an atten
 ## 2. How it fits together
 
 ```
- Attendee phone ──HTTPS──► reverse proxy / tunnel ──► gunicorn (1 worker, 4 threads) ──► Flask app (app.py)
- Staff phone    ──HTTPS──►                                                                │
-                                                                    ┌────────────────────┼────────────────────┐
-                                                               SQLite file          QR PNG files        email (SMTP)
-                                                             data/event.db         data/qrcodes/      or data/outbox/*.eml
+Attendee phone --+
+                 +-- HTTPS --> proxy / tunnel --> gunicorn --> Flask app (app.py)
+Staff phone -----+              (1 worker, 4 threads)              |
+                                                                   +-> data/event.db (SQLite)
+                                                                   +-> data/qrcodes/ (QR images)
+                                                                   +-> SMTP, or data/outbox/*.eml
 ```
 
 - **One process on purpose.** The sign-in and registration rate limits, the email-retry thread and the backup thread all live inside the process. Run one worker with several threads (`gunicorn.conf.py` does this). Do not run copies on several machines.
