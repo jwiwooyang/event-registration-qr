@@ -74,6 +74,15 @@ Finish with [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md): real phones, a rehearsal
 - **Sleep and wifi:** a sleeping computer is an offline site. Scanners can queue check-ins offline and sync later, but attendees cannot register while it is down.
 - **If the wifi is unreliable:** share your phone's hotspot to the computer as a backup.
 
+## Get an email if it goes down
+**1. The watchdog (on this computer).** In a **second Terminal window**, leave this running:
+```bash
+.venv/bin/python scripts/watchdog.py
+```
+It checks your public address every minute, the way an attendee would. After two misses in a row it emails you (one email per outage, plus one when it is back). It uses your `.env` mail settings and emails `ALERT_EMAIL`, or `PRIVACY_CONTACT` if that is not set. Check it works with `scripts/watchdog.py --test`. It catches a crashed app, a dropped tunnel or a closed script.
+
+**2. A free outside monitor (recommended too).** The watchdog stops if the computer sleeps, loses power or loses wifi, which are the likeliest problems. A monitor on someone else's servers still sees those. Make a free account at uptimerobot.com (no card), add an **HTTP(s)** monitor for `https://your-domain/healthz`, set the alert to your email, and a 5-minute check. ngrok's warning page only appears for browsers, so this check is not blocked. If it reports the site as down while it works, tell me.
+
 ## Back up
 The database and daily backups are in `data/`. Copy `data/backups/` to a USB stick or a cloud folder every day, and once more before doors open. The CSV export on the Attendees page is a paper fallback too.
 
