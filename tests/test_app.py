@@ -924,3 +924,11 @@ def test_vercel_refuses_to_start_without_a_database(tmp_path, monkeypatch):
 
 def test_retry_task_is_closed_without_a_secret(client):
     assert client.get("/tasks/retry-emails", headers={"Authorization": "Bearer "}).status_code == 401
+
+
+def test_every_icon_the_pages_link_to_exists(client):
+    html = client.get("/").get_data(as_text=True)
+    icons = re.findall(r'<link rel="(?:apple-touch-)?icon" href="([^"]+)"', html)
+    assert len(icons) == 3
+    for url in icons + ["/favicon.ico"]:
+        assert client.get(url).status_code == 200, url

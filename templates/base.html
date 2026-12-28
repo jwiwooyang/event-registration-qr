@@ -5,12 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <title>{% block title %}{{ config.EVENT_NAME }}{% endblock %}</title>
+  <link rel="icon" href="{{ asset('favicon.ico') }}" sizes="32x32">
+  <link rel="icon" href="{{ asset('logo.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ asset('apple-touch-icon.png') }}">
+  <meta name="theme-color" content="#E6E0D3">
   <link rel="stylesheet" href="{{ asset('style.css') }}">
 </head>
 <body data-sound="{% block sound %}on{% endblock %}">
   <a class="skip" href="#main">Skip to content</a>
   <nav class="nav">
-    <a class="brand" href="{{ url_for('index') }}" aria-label="{{ config.EVENT_NAME }} home"><i aria-hidden="true"></i><span class="brand-name">{{ config.EVENT_NAME }}</span></a>
+    <a class="brand" href="{{ url_for('index') }}" aria-label="{{ config.EVENT_NAME }} home"><img src="{{ asset('logo.svg') }}" alt="" width="26" height="26"><span class="brand-name">{{ config.EVENT_NAME }}</span></a>
     <div class="nav-links">
       {% if session.get('staff') %}
         <a href="{{ url_for('checkin') }}">Check-in</a>
