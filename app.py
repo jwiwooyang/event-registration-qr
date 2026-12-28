@@ -98,6 +98,13 @@ class RateLimiter:
         if self._adds % self.SWEEP_EVERY == 0:
             self.sweep()
 
+    def take(self, key, limit, window) -> float:
+        """Check and count in one go. Returns the wait in seconds, or 0 if the attempt was allowed (and counted)."""
+        wait = self.wait_seconds(key, limit, window)
+        if not wait:
+            self.add(key, window)
+        return wait
+
     def clear(self, key):
         self.hits.pop(key, None)
         self.windows.pop(key, None)
@@ -142,9 +149,15 @@ def clean_ts(raw) -> str:
 
 def create_app(overrides: dict | None = None) -> Flask:
     app = Flask(__name__)
-    data_dir = Path(os.getenv("DATA_DIR", Path(__file__).parent / "data"))
+    # Vercel runs the app as short-lived functions: no permanent disk (only /tmp) and no background threads.
+    serverless = bool(os.getenv("VERCEL"))
+    data_dir = Path(os.getenv("DATA_DIR") or ("/tmp/event-data" if serverless else Path(__file__).parent / "data"))
+    vercel_host = (os.getenv("VERCEL_PROJECT_PRODUCTION_URL") if os.getenv("VERCEL_ENV") == "production"
+                   else os.getenv("VERCEL_URL"))
     app.config.update(
         DATA_DIR=data_dir,
+        DATABASE_URL=os.getenv("DATABASE_URL", ""),              # Postgres; empty = SQLite in DATA_DIR
+        CRON_SECRET=os.getenv("CRON_SECRET", ""),                # lets the scheduler call /tasks/retry-emails
         EVENT_NAME=os.getenv("EVENT_NAME", "Event Registration"),
         EVENT_DATE=os.getenv("EVENT_DATE", "Date to be announced"),
         EVENT_LOCATION=os.getenv("EVENT_LOCATION", "Venue to be announced"),
@@ -154,7 +167,8 @@ def create_app(overrides: dict | None = None) -> Flask:
         SMTP_USER=os.getenv("SMTP_USER", ""),
         SMTP_PASSWORD=os.getenv("SMTP_PASSWORD", ""),
         MAIL_FROM=os.getenv("MAIL_FROM", ""),
-        PUBLIC_URL=os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL", ""),  # Render sets the latter
+        PUBLIC_URL=os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL")  # Render sets the latter
+        or (f"https://{vercel_host}" if serverless and vercel_host else ""),
         LOGIN_LIMIT=int(os.getenv("LOGIN_LIMIT", "5")),          # wrong PINs per 15 min per IP
         REGISTER_LIMIT=int(os.getenv("REGISTER_LIMIT", "20")),   # registrations per hour per IP
         CAPACITY=int(os.getenv("CAPACITY", "0")),                # 0 = unlimited
@@ -163,6 +177,7 @@ def create_app(overrides: dict | None = None) -> Flask:
         PRIVACY_RETENTION=os.getenv(
             "PRIVACY_RETENTION", "We keep your details only as long as needed to run the event, then delete them."),
         PRIVACY_VERSION=PRIVACY_VERSION,
+        SERVERLESS=serverless,
         STAFF_SESSION_HOURS=float(os.getenv("STAFF_SESSION_HOURS", "12")),  # staff must sign in again after this
         PAGE_SIZE=int(os.getenv("PAGE_SIZE", "50")),
         BACKUP_EVERY_HOURS=float(os.getenv("BACKUP_EVERY_HOURS", "24")),    # 0 disables automatic backups
@@ -174,7 +189,11 @@ def create_app(overrides: dict | None = None) -> Flask:
     )
     if overrides:
         app.config.update(overrides)
-    trust_proxy = os.getenv("TRUST_PROXY") == "1"
+    database_url = app.config["DATABASE_URL"]
+    if serverless and not database_url:
+        raise RuntimeError("DATABASE_URL is not set. Vercel has no permanent disk, so registrations would be lost. "
+                           "Connect a Postgres database to the project and redeploy (see docs/DEPLOY_VERCEL.md).")
+    trust_proxy = os.getenv("TRUST_PROXY") == "1" or serverless  # Vercel's proxy sets X-Forwarded-* itself
     if trust_proxy:  # behind nginx/Caddy/Render etc.: honour X-Forwarded-* headers
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     if app.config["PUBLIC_URL"].startswith("https://"):
@@ -182,8 +201,6 @@ def create_app(overrides: dict | None = None) -> Flask:
         if not trust_proxy:
             log.warning("PUBLIC_URL is https but TRUST_PROXY is not set. If this app runs behind a reverse "
                         "proxy, every visitor will look like the same IP to the rate limits. Set TRUST_PROXY=1.")
-    limiter = RateLimiter()
-    app.limiter = limiter
     app.permanent_session_lifetime = timedelta(hours=app.config["STAFF_SESSION_HOURS"])
     if not logging.getLogger().handlers:  # plain, greppable log lines when run directly or under gunicorn
         logging.basicConfig(level=app.config["LOG_LEVEL"].upper(),
@@ -198,15 +215,16 @@ def create_app(overrides: dict | None = None) -> Flask:
     app.config["DB_PATH"] = Path(app.config.get("DB_PATH") or data_dir / "event.db")
 
     # Persistent secret key so sessions survive restarts.
-    key_file = data_dir / "secret_key"
-    if not key_file.exists():
-        key_file.write_text(secrets.token_hex(32))
-        key_file.chmod(0o600)
-    app.secret_key = os.getenv("SECRET_KEY") or key_file.read_text()
+    if not database_url:
+        key_file = data_dir / "secret_key"
+        if not key_file.exists():
+            key_file.write_text(secrets.token_hex(32))
+            key_file.chmod(0o600)
+        app.secret_key = os.getenv("SECRET_KEY") or key_file.read_text()
 
     # Staff PIN: use the configured one, otherwise generate one once and keep it in data/staff_pin
     # so every worker process and every restart agrees on it.
-    if not app.config["STAFF_PIN"]:
+    if not app.config["STAFF_PIN"] and not database_url:
         pin_file = data_dir / "staff_pin"
         try:
             fd = os.open(pin_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -222,25 +240,42 @@ def create_app(overrides: dict | None = None) -> Flask:
             time.sleep(0.05)
         app.config["STAFF_PIN"] = pin
 
-    def connect() -> sqlite3.Connection:
+    if database_url:
+        import pgdb
+
+    def connect():
+        if database_url:
+            return pgdb.Connection(database_url)
         con = sqlite3.connect(app.config["DB_PATH"])
         con.row_factory = sqlite3.Row
         return con
 
     con = connect()
-    con.executescript(SCHEMA)
-    version = con.execute("PRAGMA user_version").fetchone()[0]
-    for n, sql in enumerate(MIGRATIONS, start=2):
-        if version < n:
-            con.executescript(sql)
-    con.execute(f"PRAGMA user_version = {len(MIGRATIONS) + 1}")
-    con.commit()
+    if database_url:
+        # Every instance shares the session key (and a generated PIN) through the database.
+        pgdb.setup(con)
+        app.secret_key = os.getenv("SECRET_KEY") or pgdb.shared_value(con, "secret_key", lambda: secrets.token_hex(32))
+        if not app.config["STAFF_PIN"]:
+            app.config["STAFF_PIN"] = pgdb.shared_value(con, "staff_pin", lambda: f"{secrets.randbelow(10**6):06d}")
+            log.warning("STAFF_PIN is not set, so staff sign-in uses a generated PIN kept in the database "
+                        "(table meta, key staff_pin). Set STAFF_PIN to choose your own.")
+    else:
+        con.executescript(SCHEMA)
+        version = con.execute("PRAGMA user_version").fetchone()[0]
+        for n, sql in enumerate(MIGRATIONS, start=2):
+            if version < n:
+                con.executescript(sql)
+        con.execute(f"PRAGMA user_version = {len(MIGRATIONS) + 1}")
+        con.commit()
     con.close()
 
     def db() -> sqlite3.Connection:
         if "db" not in g:
             g.db = connect()
         return g.db
+
+    limiter = pgdb.RateLimiter(db) if database_url else RateLimiter()
+    app.limiter = limiter
 
     @app.teardown_appcontext
     def close_db(_exc):
@@ -258,7 +293,7 @@ def create_app(overrides: dict | None = None) -> Flask:
         h.setdefault("Content-Security-Policy",
                      "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-attr 'unsafe-inline'; "
                      "script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
-        if request.path.startswith(("/admin", "/api", "/checkin", "/healthz")):
+        if request.path.startswith(("/admin", "/api", "/checkin", "/healthz", "/tasks")):
             h["Cache-Control"] = "no-store"
         elif request.path.startswith(("/ticket", "/resend")):
             # A ticket QR works like a password: keep it out of shared and proxy caches.
@@ -285,6 +320,8 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     def asset(name: str) -> str:
         """URL for a static file with its modification time, so browsers never serve a stale copy."""
+        if serverless:  # deployed files all carry the same fixed date there, so use the deployment instead
+            return url_for("static", filename=name, v=os.getenv("VERCEL_DEPLOYMENT_ID", "0")[-12:])
         try:
             v = int((Path(app.static_folder) / name).stat().st_mtime)
         except OSError:
@@ -356,6 +393,9 @@ def create_app(overrides: dict | None = None) -> Flask:
         """Send (or, with no SMTP configured, save as .eml). Needs no request context."""
         cfg = app.config
         if not cfg["SMTP_HOST"]:
+            if serverless:  # nowhere to keep it
+                log.warning("SMTP not configured; no email was sent for %s", ticket_id)
+                return "saved"
             (data_dir / "outbox" / f"{ticket_id}.eml").write_bytes(bytes(msg))
             log.warning("SMTP not configured; saved email to data/outbox/%s.eml", ticket_id)
             return "saved"
@@ -389,7 +429,7 @@ def create_app(overrides: dict | None = None) -> Flask:
         ticket_id = a["ticket_id"]
         use_thread = app.config.get("EMAIL_ASYNC")
         if use_thread is None:
-            use_thread = bool(app.config["SMTP_HOST"]) and not app.config.get("TESTING")
+            use_thread = bool(app.config["SMTP_HOST"]) and not app.config.get("TESTING") and not serverless
         if use_thread:
             with db() as con:
                 con.execute("UPDATE attendees SET email_status='pending', email_attempt_at=? WHERE ticket_id=?",
@@ -403,10 +443,12 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     MAX_EMAIL_ATTEMPTS = 5
 
-    def retry_pending_emails(now_dt: datetime | None = None) -> int:
+    def retry_pending_emails(now_dt: datetime | None = None, budget: float | None = None) -> int:
         """Re-send tickets whose email failed, or got stuck (e.g. the server restarted mid-send).
         Failed ones back off 2, 4, 8, 16 minutes; stuck ones are picked up after 5 minutes.
-        Each row is claimed with a conditional UPDATE, so several workers never double-send."""
+        Each row is claimed with a conditional UPDATE, so several workers never double-send.
+        `budget` stops starting new sends after that many seconds (the next pass carries on)."""
+        started = time.monotonic()
         now_dt = now_dt or datetime.now(timezone.utc)
         con = connect()
         try:
@@ -418,6 +460,8 @@ def create_app(overrides: dict | None = None) -> Flask:
             con.close()
         sent = 0
         for r in candidates:
+            if budget is not None and time.monotonic() - started > budget:
+                break
             last = datetime.fromisoformat(r["email_attempt_at"] or r["created_at"])
             wait = timedelta(minutes=2 ** r["email_attempts"]) if r["email_status"] == "failed" else timedelta(minutes=5)
             if now_dt - last < wait:
@@ -451,8 +495,18 @@ def create_app(overrides: dict | None = None) -> Flask:
             time.sleep(60)
 
     app.retry_pending_emails = retry_pending_emails
-    if app.config["SMTP_HOST"] and not app.config.get("TESTING") and app.config.get("EMAIL_RETRY", True):
+    if app.config["SMTP_HOST"] and not app.config.get("TESTING") and app.config.get("EMAIL_RETRY", True) \
+            and not serverless:
         threading.Thread(target=retry_loop, daemon=True).start()
+
+    @app.get("/tasks/retry-emails")
+    def retry_emails_task():
+        """What the retry thread does elsewhere, run by the host's scheduler (vercel.json)."""
+        secret = app.config["CRON_SECRET"]
+        if not secret or not secrets.compare_digest(
+                request.headers.get("Authorization", "").encode(), f"Bearer {secret}".encode()):
+            abort(401)
+        return jsonify(status="ok", retried=retry_pending_emails(budget=40) if app.config["SMTP_HOST"] else 0)
 
     # -------------------------------------------------------------------- auth
     def staff_required(view):
@@ -539,7 +593,9 @@ def create_app(overrides: dict | None = None) -> Flask:
         stamp = now()
         try:
             with db() as con:
-                # Single statement, so the capacity check and the insert cannot race.
+                # Single statement, so in SQLite the capacity check and the insert cannot race.
+                if database_url and app.config["CAPACITY"]:
+                    con.lock(pgdb.CAPACITY_LOCK)  # Postgres runs inserts in parallel: take turns
                 added = con.execute(
                     "INSERT INTO attendees (ticket_id, full_name, email, organization, phone, created_at,"
                     " consent_at, consent_version, checked_in_at)"
@@ -639,16 +695,31 @@ def create_app(overrides: dict | None = None) -> Flask:
         address is registered, and the ticket only ever goes to the address on file."""
         sent = False
         if request.method == "POST":
+            started = time.monotonic()
             email_addr = (request.form.get("email") or "").strip()
             ip = request.remote_addr or "?"
-            if limiter.wait_seconds(("resend-ip", ip), 5, 3600):
+            if limiter.take(("resend-ip", ip), 5, 3600):
                 return render_template("resend.html", sent=False, error="Too many requests. Please try again later."), 429
-            limiter.add(("resend-ip", ip), 3600)
+            worker = None
             if EMAIL_RE.match(email_addr) and not limiter.wait_seconds(("resend-mail", email_addr.lower()), 1, 600):
-                a = db().execute("SELECT * FROM attendees WHERE email=?", (email_addr,)).fetchone()
+                a = db().execute("SELECT * FROM attendees WHERE lower(email)=lower(?)", (email_addr,)).fetchone()
                 if a:
                     limiter.add(("resend-mail", email_addr.lower()), 600)
-                    send_ticket_email(a)
+                    if serverless:
+                        msg = build_ticket_message(a)
+                        with db() as con:
+                            con.execute("UPDATE attendees SET email_status='pending', email_attempt_at=?"
+                                        " WHERE ticket_id=?", (now(), a["ticket_id"]))
+                        worker = threading.Thread(daemon=True, target=lambda: set_email_status(
+                            a["ticket_id"], deliver(msg, a["ticket_id"])))
+                        worker.start()
+                    else:
+                        send_ticket_email(a)
+            if serverless:
+                # The function may be frozen once it answers, so give the email time to go out. Everyone waits
+                # equally long, or the delay would reveal which addresses are registered. A send that needs
+                # longer stays 'pending' and the scheduled retry picks it up.
+                time.sleep(max(0, app.config.get("RESEND_WAIT", 5) - (time.monotonic() - started)))
             sent = True
         return render_template("resend.html", sent=sent, error=None)
 
@@ -698,7 +769,7 @@ def create_app(overrides: dict | None = None) -> Flask:
             known = is_known_staff_device()
             key = ("login-known", ip) if known else ("login", ip)
             limit = app.config["LOGIN_LIMIT"] * (4 if known else 1)
-            wait = limiter.wait_seconds(key, limit, 900)
+            wait = limiter.take(key, limit, 900)  # counted now, forgotten again if the PIN is right
             if wait:
                 return render_template("login.html", error=f"Too many attempts. Try again in {ceil(wait / 60)} min."), 429
             if secrets.compare_digest(request.form.get("pin", ""), app.config["STAFF_PIN"]):
@@ -712,7 +783,6 @@ def create_app(overrides: dict | None = None) -> Flask:
                 resp.set_cookie("staff_device", device_cookie.dumps("ok"), max_age=DEVICE_TTL, httponly=True,
                                 samesite="Lax", secure=bool(app.config.get("SESSION_COOKIE_SECURE")))
                 return resp
-            limiter.add(key, 900)
             log.warning("wrong staff PIN from %s (name given: %s)", ip, name)
             error = "Incorrect PIN."
         return render_template("login.html", error=error, name=name if request.method == "POST" else ""), \
@@ -856,6 +926,8 @@ def create_app(overrides: dict | None = None) -> Flask:
 
     def make_backup() -> Path:
         """Consistent copy of the database (safe while the app is running) into data/backups/."""
+        if database_url:
+            raise click.UsageError("The data is in Postgres: use pg_dump or your database host's backups.")
         bdir = data_dir / "backups"
         bdir.mkdir(exist_ok=True)
         dest = bdir / f"event-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.db"
@@ -889,7 +961,7 @@ def create_app(overrides: dict | None = None) -> Flask:
                 log.exception("Automatic backup failed")
             time.sleep(3600)
 
-    if app.config["BACKUP_EVERY_HOURS"] > 0 and not app.config.get("TESTING") and app.config.get("AUTO_BACKUP", True):
+    if not database_url and app.config["BACKUP_EVERY_HOURS"] > 0 and not app.config.get("TESTING") and app.config.get("AUTO_BACKUP", True):
         threading.Thread(target=backup_loop, daemon=True).start()
 
     WEAK_PINS = {"123456", "654321", "000000", "111111", "123123", "121212", "112233", "999999"}
@@ -910,7 +982,8 @@ def create_app(overrides: dict | None = None) -> Flask:
 
         pin = os.getenv("STAFF_PIN", "")
         if not pin:
-            add("warn", f"STAFF_PIN is not set: a PIN was generated and is kept in {data_dir / 'staff_pin'}. Choose your own")
+            where = "the database" if database_url else data_dir / "staff_pin"
+            add("warn", f"STAFF_PIN is not set: a PIN was generated and is kept in {where}. Choose your own")
         elif pin in WEAK_PINS or len(set(pin)) == 1 or len(pin) < 6:
             add("fail", "STAFF_PIN is easy to guess: use 6+ digits that are not a pattern")
         else:
@@ -923,7 +996,7 @@ def create_app(overrides: dict | None = None) -> Flask:
             add("warn", "PUBLIC_URL is not https://: phone cameras will refuse to scan, and logins travel unprotected")
         else:
             add("ok", f"PUBLIC_URL is {url}")
-        if url.startswith("https://") and os.getenv("TRUST_PROXY") != "1":
+        if url.startswith("https://") and not trust_proxy:
             add("warn", "TRUST_PROXY is not set: if a proxy or host sits in front, every visitor looks like one IP to the rate limits")
 
         if cfg["EVENT_NAME"] == "Event Registration" or "to be announced" in cfg["EVENT_DATE"] + cfg["EVENT_LOCATION"]:
@@ -960,7 +1033,8 @@ def create_app(overrides: dict | None = None) -> Flask:
             probe = data_dir / ".write-test"
             probe.write_text("x")
             probe.unlink()
-            add("ok", f"Data folder is writable: {data_dir}. Make sure it is on a persistent disk")
+            add("ok", f"Data folder is writable: {data_dir}. " + ("It only holds temporary files; the data is in Postgres"
+                if database_url else "Make sure it is on a persistent disk"))
         except OSError as exc:
             add("fail", f"Cannot write to the data folder {data_dir}: {exc}")
 
@@ -970,7 +1044,7 @@ def create_app(overrides: dict | None = None) -> Flask:
             no_consent = con.execute("SELECT COUNT(*) FROM attendees WHERE consent_at IS NULL").fetchone()[0]
             tests = con.execute("SELECT COUNT(*) FROM attendees WHERE lower(email) LIKE '%@example.%'").fetchone()[0]
             failed = con.execute("SELECT COUNT(*) FROM attendees WHERE email_status='failed'").fetchone()[0]
-            version = con.execute("PRAGMA user_version").fetchone()[0]
+            version = pgdb.SCHEMA_VERSION if database_url else con.execute("PRAGMA user_version").fetchone()[0]
             con.close()
             add("ok", f"Database opens (schema v{version}), {total} attendee(s)")
             if no_consent:
@@ -982,7 +1056,9 @@ def create_app(overrides: dict | None = None) -> Flask:
         except sqlite3.Error as exc:
             add("fail", f"Database problem: {exc}")
 
-        if cfg["BACKUP_EVERY_HOURS"] > 0:
+        if database_url:
+            add("warn", "Backups are up to your database host: check how far back it can restore, and export the CSV regularly")
+        elif cfg["BACKUP_EVERY_HOURS"] > 0:
             copies = sorted((data_dir / "backups").glob("event-*.db"))
             add("ok" if copies else "warn",
                 f"Automatic backups every {cfg['BACKUP_EVERY_HOURS']:g}h"
