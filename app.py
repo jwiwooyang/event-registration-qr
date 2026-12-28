@@ -542,6 +542,10 @@ def create_app(overrides: dict | None = None) -> Flask:
         cap = app.config["CAPACITY"]
         return bool(cap) and stats()["total"] >= cap
 
+    @app.get("/favicon.ico")
+    def favicon():
+        return app.send_static_file("favicon.ico")
+
     @app.get("/privacy")
     def privacy():
         return render_template("privacy.html")

@@ -25,12 +25,12 @@ a { color: inherit; }
   padding: 0 max(20px, calc((100vw - 980px) / 2)); background: color-mix(in srgb, var(--body) 82%, transparent);
   backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); border-bottom: 1px solid rgba(34,31,27,.12); }
 .nav .brand { font-weight: 800; letter-spacing: -.02em; text-decoration: none; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-.nav .brand i { display: block; width: 16px; height: 3px; background: var(--accent); box-shadow: 0 5px 0 color-mix(in srgb, var(--accent), #000 35%); margin-bottom: 5px; }
+.nav .brand img { display: block; flex: none; }
 .nav .brand { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .nav-links { display: flex; gap: 18px; align-items: center; flex: 0 0 auto; white-space: nowrap; }
 @media (max-width: 560px) { .nav-links { gap: 12px; } .nav .brand { font-size: 13px; } }
 /* On phones the nav links need the room; the event name is shown on the page itself. */
-@media (max-width: 480px) { .nav .brand-name { display: none; } .nav .brand i { margin-bottom: 5px; } }
+@media (max-width: 480px) { .nav .brand-name { display: none; } }
 .nav-links a, .nav-links button { font: 700 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--label); background: none; border: 0; padding: 6px 0; cursor: pointer; text-decoration: none; }
 .nav-links a:hover, .nav-links button:hover { color: var(--ink); }
 .nav-links form { margin: 0; }
