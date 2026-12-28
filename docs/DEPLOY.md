@@ -1,10 +1,10 @@
 # Deploying
 
-The app keeps everything in a SQLite file and a `data/` folder (database, QR images, backups, the staff PIN). So it needs a host that gives it **a disk that survives restarts** and a single always-on process.
+By default the app keeps everything in a SQLite file and a `data/` folder (database, QR images, backups, the staff PIN). So it needs a host that gives it **a disk that survives restarts** and a single always-on process.
 
-## Why not Vercel
+## Vercel
 
-Vercel runs code as short-lived serverless functions with no persistent disk, so registrations would vanish whenever a function restarts. It also cannot run the background email-retry and backup threads, and the in-memory rate limits are not shared between instances. Hosting it there would mean porting the app to a hosted Postgres database and scheduled jobs. If you ever want that, it is a separate piece of work.
+Vercel has no permanent disk, so there the app keeps its data in a Postgres database instead. See [DEPLOY_VERCEL.md](DEPLOY_VERCEL.md). The rest of this page is about hosts with a disk.
 
 ## Recommended: Render
 

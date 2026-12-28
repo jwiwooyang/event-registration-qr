@@ -913,3 +913,14 @@ def test_python_version_file_matches_what_ci_tests():
     root = Path(__file__).resolve().parent.parent
     version = (root / ".python-version").read_text().strip()
     assert f'"{version}"' in (root / ".github" / "workflows" / "tests.yml").read_text()
+
+
+# Round 9: Vercel -----------------------------------------------------------------------------------
+def test_vercel_refuses_to_start_without_a_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        create_app({"DATA_DIR": tmp_path, "DATABASE_URL": "", "STAFF_PIN": "1"})
+
+
+def test_retry_task_is_closed_without_a_secret(client):
+    assert client.get("/tasks/retry-emails", headers={"Authorization": "Bearer "}).status_code == 401

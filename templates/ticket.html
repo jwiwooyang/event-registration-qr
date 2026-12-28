@@ -7,14 +7,15 @@
     <div class="eyebrow enter">Registered</div>
     <h1 class="enter d1" style="font-size:clamp(2.2rem,5vw,3.4rem)">You're in, {{ a.full_name.split()[0] }}.</h1>
     <p class="lede enter d2">
-      {% if a.email_status in ('sent', 'saved') %}We've emailed your ticket to <b>{{ a.email }}</b>.
+      {% if a.email_status == 'sent' or (a.email_status == 'saved' and not config.SERVERLESS) %}We've emailed your ticket to <b>{{ a.email }}</b>.
+      {% elif a.email_status == 'saved' %}Save the QR code below: this site is not sending emails yet.
       {% elif a.email_status == 'pending' %}We're emailing your ticket to <b>{{ a.email }}</b>. Keep this page handy until it arrives.
       {% else %}We couldn't send the email just now, so keep this page handy.{% endif %}
     </p>
   </header>
 
   <div class="ticket-dev enter d3" style="margin-top:36px">
-  {% call device(status='SENT ✓', narrow=true) %}
+  {% call device(status=('READY' if a.email_status == 'saved' and config.SERVERLESS else 'SENT ✓'), narrow=true) %}
     <div class="bezel"><div class="crt" style="font-size:16px">
       <div class="crt-head" aria-hidden="true">REGISTERED · {{ a.ticket_id }}</div>
       <div>&gt; {{ a.full_name }}</div>

@@ -87,7 +87,7 @@ gunicorn app:app
 - [DEPLOY_FREE.md](DEPLOY_FREE.md): a free Oracle Cloud server.
 - [DEPLOY_LAPTOP.md](DEPLOY_LAPTOP.md): run it on your own computer behind an ngrok tunnel, no card needed.
 
-Vercel is not suitable: it has no persistent disk and cannot run the background threads.
+Vercel works with a Postgres database instead of the disk: see [DEPLOY_VERCEL.md](DEPLOY_VERCEL.md).
 
 **Phones need HTTPS.** Browsers only allow camera access on HTTPS pages (or `localhost`), so the check-in scanner needs a real HTTPS address.
 
